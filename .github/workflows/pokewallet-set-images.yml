@@ -33,7 +33,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   stage:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[promo-image-pilot]') || contains(github.event.head_commit.message, '[staff-image-pilot]') || contains(github.event.head_commit.message, '[promo-batch]') || contains(github.event.head_commit.message, '[staff-retry-pilot]') || contains(github.event.head_commit.message, '[numeric-batch]') || contains(github.event.head_commit.message, '[ceruledge-staff]') || contains(github.event.head_commit.message, '[promo-complete]') || contains(github.event.head_commit.message, '[dragon-images]')
+    # Paused by user: all capacity reserved for English + Japanese card metadata.
+    if: ${{ false }} # Image importing intentionally paused.
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
