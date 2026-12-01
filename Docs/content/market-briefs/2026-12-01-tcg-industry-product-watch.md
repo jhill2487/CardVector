@@ -93,11 +93,15 @@ Magic's December 4–13 Star Trek Arena Direct offers physical booster boxes to 
 
 Sources: [Pokémon product showcase](https://www.pokemon.com/us/news/pokemon-tcg-mega-evolution-delta-reign-product-showcase) and [Wizards Arena update](https://magic.wizards.com/en/news/mtg-arena/announcements-november-30-2026).
 
+The absence of a verified reprint announcement should not be interpreted as evidence that production has stopped. Distributors and individual stores may receive inventory without a public publisher announcement. Buyers should distinguish an in-stock listing from a preorder, while sellers should distinguish received inventory from a distributor's expected shipment. For Pokémon and One Piece in particular, the available evidence does not justify a new market-wide scarcity claim.
+
 ## Emerging Trends
 
 Competitive format management is particularly relevant this month: Magic's legality changes coincide with scheduled Pioneer qualifiers, while Gundam introduces a team event window. These are observable publisher actions, not proof of increased singles sales.
 
 Physical products also continue to incorporate digital benefits, as demonstrated by Digimon's redemption codes. Buyers should specify whether they want sealed products, individual physical cards or unused codes.
+
+Lorcana's scheduled Tampa competition provides another useful comparison: its Challenge program advertises serialized golden Hades prize cards. That establishes a distinct competitive collectible category, not a measured increase in collector demand. Sellers should preserve the precise prize-card identity when documenting any copies they actually acquire.
 
 ## What to Watch Next
 
