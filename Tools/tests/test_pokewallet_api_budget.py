@@ -42,5 +42,20 @@ class BudgetTests(unittest.TestCase):
             self.assertEqual(budget.metadata_allowance({}),0)
 
 
+
+    def test_metadata_only_does_not_wait_for_image_allocation(self):
+        with patch.object(budget,"current",return_value=dict(
+                image_requests=3,metadata_requests=2,image_cap=900)):
+            self.assertEqual(budget.metadata_allowance({},metadata_only=True),100)
+
+    def test_metadata_only_can_start_before_any_daily_ledger_exists(self):
+        with patch.object(budget,"current",return_value=None):
+            self.assertEqual(budget.metadata_allowance({},metadata_only=True),100)
+
+    def test_metadata_only_still_enforces_daily_limit(self):
+        with patch.object(budget,"current",return_value=dict(
+                image_requests=3,metadata_requests=995,image_cap=900)):
+            self.assertEqual(budget.metadata_allowance({},metadata_only=True),2)
+
 if __name__=="__main__":
     unittest.main()
