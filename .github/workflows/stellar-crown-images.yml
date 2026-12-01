@@ -13,6 +13,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   stage:
+    # Paused by user: all capacity reserved for English + Japanese card metadata.
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 210
     env:
