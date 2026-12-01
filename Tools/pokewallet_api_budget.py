@@ -60,10 +60,12 @@ def reserve(headers, kind, image_cap=900, day=None):
     return result
 
 
-def metadata_allowance(headers):
+def metadata_allowance(headers, metadata_only=False):
     row = current(headers)
     if not row:
-        return 0
-    if int(row["image_requests"]) < int(row["image_cap"]):
+        # The quota reservation RPC creates today's ledger on the first call.
+        # Allow a first metadata request even if no image job ran today.
+        return 100 if metadata_only else 0
+    if not metadata_only and int(row["image_requests"]) < int(row["image_cap"]):
         return 0
     return min(100, max(0,1000-int(row["image_requests"])-int(row["metadata_requests"])))
