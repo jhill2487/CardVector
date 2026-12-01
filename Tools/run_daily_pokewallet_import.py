@@ -293,16 +293,11 @@ def main():
     if mode not in ('scheduled','manual_topup'):raise SystemExit('Unsupported import mode')
     # 200 card records per provider request. Spend every remaining allocated
     # request, not an arbitrary 750-card count, while retaining the cursor.
-    # Reserve a small fraction of the metadata request budget to keep
-    # existing exact-printing TCGplayer prices reasonably up to date.
-    # All PokéWallet quota now goes to metadata; the 1,000/day ceiling remains.
-    market_allowance=min(5,max(1,allowance//10))
+    # Metadata expansion owns the entire available API budget. Price metadata
+    # included in the set pages is stored without additional API requests.
     summary=step(state,fetch,write,cap=allowance*PAGE_SIZE,
-                 daily_ceiling=100000,max_requests=max(0,allowance-market_allowance),
+                 daily_ceiling=100000,max_requests=allowance,
                  save_market=store.upsert_market)
-    from refresh_pokewallet_market import run as refresh_market
-    summary['market_refresh']=refresh_market(
-        store,pw_key,max_requests=min(market_allowance,allowance-summary.get("requests",0)))
     summary['mode']=mode
     summary['metadata_request_allocation']=allowance
     store.upsert("cv_admin_set_languages",[
