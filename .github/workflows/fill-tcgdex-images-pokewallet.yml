@@ -7,9 +7,7 @@ on:
       - 'Tools/pilot_gapfill_unimported_set.py'
       - 'Tools/tests/test_fill_tcgdex_gaps_pokewallet.py'
   workflow_dispatch:
-  schedule:
-    # Runs after the normal hourly importer; all jobs share atomic quotas.
-    - cron: '23 * * * *'
+
 permissions:
   contents: read
 concurrency:
@@ -17,6 +15,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   fill:
+    # Paused by user: all capacity reserved for English + Japanese card metadata.
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
