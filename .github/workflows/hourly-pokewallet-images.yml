@@ -9,8 +9,7 @@ on:
       - 'Tools/autoapprove_pokewallet_set.py'
       - 'Tools/tests/test_hourly_pokewallet_images.py'
       - 'Tools/pokewallet_api_budget.py'
-  schedule:
-    - cron: '11 * * * *'
+
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,6 +18,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   import-images:
+    # Paused by user: all capacity reserved for English + Japanese card metadata.
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 55
     env:
