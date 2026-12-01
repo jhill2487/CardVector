@@ -12,8 +12,10 @@ on:
       - 'Tools/tests/test_pokewallet_market_metadata.py'
   workflow_dispatch:
   schedule:
-    # Metadata-only expansion. Shared 100/hour and 1,000/day quotas still apply.
-    - cron: '41 * * * *'
+    # Two attempts per hour: GitHub scheduled runs can be delayed or dropped.
+    # Shared atomic quota limits still enforce 100/hour and 1,000/day.
+    # Extra attempts exit without provider calls once the allowance is exhausted.
+    - cron: '7,37 * * * *'
 permissions:
   contents: read
 concurrency:
