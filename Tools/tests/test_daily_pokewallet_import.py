@@ -201,5 +201,27 @@ class DailyTests(unittest.TestCase):
         self.assertTrue(state["finished"])
         self.assertEqual(state["cards_imported"],400)
 
+
+    def test_imports_japanese_and_english_sets_but_not_standalone_energies(self):
+        state=mod.make_state()
+        entries=[
+            {"set_id":"1","name":"English Expansion","language":"eng","release_date":"1st June, 2026"},
+            {"set_id":"2","name":"Japanese Expansion","language":"jap","release_date":"1st May, 2026"},
+            {"set_id":"3","name":"Mega Evolution Energies","language":"eng","release_date":"1st April, 2026"}
+        ]
+        calls=[]
+        def fetch(path):
+            calls.append(path)
+            if path=="/sets":return {"data":entries}
+            set_id=path.split("/")[2].split("?")[0]
+            return {"set":{"set_id":set_id,"language":"jap" if set_id=="2" else "eng","total_cards":1},
+                    "cards":[card(int(set_id))]}
+        saved=[]
+        result=mod.step(state,fetch,lambda checkpoint,rows:saved.extend(rows),cap=100)
+        self.assertTrue(result["finished"])
+        self.assertEqual(len(saved),2)
+        self.assertEqual(len([path for path in calls if "/sets/3?" in path]),0)
+        self.assertEqual({row["set_id"] for row in saved},{"1","2"})
+
 if __name__=="__main__":
     unittest.main()
