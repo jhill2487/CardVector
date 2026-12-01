@@ -20,7 +20,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   fetch-images:
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || contains(github.event.head_commit.message, '[delta-import]')
+    # Paused by user: all capacity reserved for English + Japanese card metadata.
+    if: ${{ false }} # Image importing intentionally paused.
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
