@@ -182,7 +182,7 @@ def step(state,fetch,write,cap=DAILY_CAP,max_requests=REQUEST_CAP,day=None,daily
         write(state,[])
     while today<allowance and requests<max_requests and state["next_set"]<len(state["sets"]):
         current=state["sets"][state["next_set"]]
-        if provider_language(current)!="eng":
+        if provider_language(current) not in ("eng","jap") or "energies" in current["name"].lower():
             state["next_set"]+=1
             state["next_page"]=1
             state["next_offset"]=0
@@ -200,7 +200,7 @@ def step(state,fetch,write,cap=DAILY_CAP,max_requests=REQUEST_CAP,day=None,daily
         # When the set page identifies its language, do not import records
         # from a conflicting source classification.
         page_language=str(metadata.get("language") or "").strip().lower()
-        if page_language and provider_language({"language":page_language})!="eng":
+        if page_language and provider_language({"language":page_language})!=provider_language(current):
             raise RuntimeError("PokéWallet set language mismatch; checkpoint preserved")
         total=int(metadata.get("total_cards") or 0)
         if not items and (state["next_page"]-1)*PAGE_SIZE<total:
@@ -251,14 +251,23 @@ def main():
     if not pw_key or not db_key:
         raise SystemExit("Required GitHub Actions secrets are not configured")
     store=Store(db_key)
-    allowance=quota.metadata_allowance(store.headers)
+    allowance=quota.metadata_allowance(store.headers,metadata_only=True)
     if allowance==0:
-        print(json.dumps({"status":"images_first","metadata_requests":0,
-                          "reason":"Image allocation has priority or daily quota is exhausted"}))
+        print(json.dumps({"status":"quota_exhausted","metadata_requests":0,
+                          "reason":"PokéWallet daily API request limit reached"}))
         return
     state=store.get() or make_state()
     if state.get("version")!=2:
         raise SystemExit("Unsupported importer checkpoint version")
+    # Revisit the set directory when expanding a legacy English-only checkpoint.
+    # Existing provider IDs are insert-on-conflict-ignore, preserving reviewed artwork.
+    if state.get("language_scope")!="eng+jap":
+        state["next_set"]=0
+        state["next_page"]=1
+        state["next_offset"]=0
+        state["finished"]=False
+        state["language_scope"]="eng+jap"
+        store.save(state)
     last=[0.]
     count=[0]
     def fetch(path):
@@ -286,7 +295,7 @@ def main():
     # request, not an arbitrary 750-card count, while retaining the cursor.
     # Reserve a small fraction of the metadata request budget to keep
     # existing exact-printing TCGplayer prices reasonably up to date.
-    # Image priority and the daily 1000-request ceiling remain unchanged.
+    # All PokéWallet quota now goes to metadata; the 1,000/day ceiling remains.
     market_allowance=min(5,max(1,allowance//10))
     summary=step(state,fetch,write,cap=allowance*PAGE_SIZE,
                  daily_ceiling=100000,max_requests=max(0,allowance-market_allowance),
@@ -302,7 +311,7 @@ def main():
          "expected_card_count":row.get("card_count")}
         for row in state.get("sets",[])
     ])
-    summary["language_scope"]="English sets based on provider metadata; unknown deferred"
+    summary["language_scope"]="English and Japanese sets; unknown languages deferred; energy-only sets excluded"
     print(json.dumps(summary,sort_keys=True))
 if __name__=="__main__":
     main()
