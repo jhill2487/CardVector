@@ -57,5 +57,18 @@ class BudgetTests(unittest.TestCase):
                 image_requests=3,metadata_requests=995,image_cap=900)):
             self.assertEqual(budget.metadata_allowance({},metadata_only=True),2)
 
+
+    def test_hourly_remaining_reads_current_hour(self):
+        with patch("import_pokewallet_set_images.request", return_value='[{"total_requests":84}]'):
+            self.assertEqual(budget.hourly_remaining({}),16)
+
+    def test_hourly_remaining_when_exhausted(self):
+        with patch("import_pokewallet_set_images.request", return_value='[{"total_requests":100}]'):
+            self.assertEqual(budget.hourly_remaining({}),0)
+
+    def test_hourly_remaining_when_no_ledger_exists(self):
+        with patch("import_pokewallet_set_images.request", return_value='[]'):
+            self.assertEqual(budget.hourly_remaining({}),100)
+
 if __name__=="__main__":
     unittest.main()
