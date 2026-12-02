@@ -69,3 +69,20 @@ def metadata_allowance(headers, metadata_only=False):
     if not metadata_only and int(row["image_requests"]) < int(row["image_cap"]):
         return 0
     return min(100, max(0,1000-int(row["image_requests"])-int(row["metadata_requests"])))
+
+
+def hourly_remaining(headers):
+    """Read this UTC hour's reserved requests before starting a batch.
+
+    The reservation RPC remains the authoritative atomic limit; this read
+    prevents redundant scheduled attempts from failing after the cap is used.
+    """
+    from import_pokewallet_set_images import request
+    hour = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    url = DB + "cv_admin_pokewallet_hour_budget?" + urllib.parse.urlencode({
+        "usage_hour": "eq." + hour.isoformat(),
+        "select": "total_requests",
+    })
+    rows = json.loads(request(url, headers))
+    used = int(rows[0]["total_requests"]) if rows else 0
+    return max(0, 100 - used)
