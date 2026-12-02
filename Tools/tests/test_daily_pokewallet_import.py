@@ -11,6 +11,48 @@ def card(n):
     return {"id":"pk_"+str(n),"card_info":{"name":"Pikachu","card_number":str(n),"product_type":"card"}}
 
 class DailyTests(unittest.TestCase):
+    def test_404_preserves_mid_page_cursor_and_does_not_block_next_set(self):
+        state=mod.make_state()
+        state.update({"directory_enriched":True,"next_page":2,"next_offset":1,
+                      "sets":[{"set_id":"24002","name":"Arceus LV.X Deck","language":"jap"},
+                              {"set_id":"30","name":"White Flare","language":"eng"}]})
+        calls=[]
+        writes=[]
+        def missing_then_next(path):
+            calls.append(path)
+            if "/sets/24002?" in path:
+                raise mod.ApiHTTPError(404)
+            return {"set":{"set_id":"30","total_cards":1},"cards":[card(1)]}
+        def write(checkpoint,rows):
+            writes.extend(r["provider_id"] for r in rows)
+        first=mod.step(state,missing_then_next,write,max_requests=2,day="2026-12-02")
+        self.assertEqual(first["requests"],2)
+        self.assertEqual(first["sets_complete"],1)
+        self.assertEqual(first["sets_deferred"],1)
+        self.assertEqual(writes,["pk_1"])
+        self.assertEqual(state["next_set"],2)
+        self.assertFalse(state["finished"])
+        same_day=mod.step(state,missing_then_next,write,max_requests=2,day="2026-12-02")
+        self.assertEqual(same_day["requests"],0)
+        self.assertEqual(len(calls),2)
+        def restored(path):
+            self.assertIn("/sets/24002?page=2&limit=200",path)
+            return {"set":{"set_id":"24002","total_cards":202},"cards":[card(201),card(202)]}
+        mod.step(state,restored,write,max_requests=2,day="2026-12-03")
+        self.assertEqual(writes,["pk_1","pk_202"])
+        self.assertEqual(state["deferred_sets"],{})
+        self.assertTrue(state["finished"])
+
+    def test_non_404_does_not_advance_or_defer_the_set(self):
+        state=mod.make_state()
+        state.update({"directory_enriched":True,"sets":[{"set_id":"30","name":"White Flare","language":"eng"}]})
+        def failed(path):
+            raise mod.ApiHTTPError(429)
+        with self.assertRaisesRegex(mod.ApiHTTPError,"HTTP 429"):
+            mod.step(state,failed,lambda *_:None,day="2026-12-02")
+        self.assertEqual(state["next_set"],0)
+        self.assertEqual(state["deferred_sets"],{})
+
     def test_exactly_750_and_continue_next_day_without_skips(self):
         state=mod.make_state()
         source=[card(n) for n in range(1,801)]

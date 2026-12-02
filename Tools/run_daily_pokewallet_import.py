@@ -32,6 +32,11 @@ PAGE_SIZE=200
 REQUEST_CAP=40
 INTERVAL_SECONDS=12
 
+class ApiHTTPError(RuntimeError):
+    def __init__(self,status):
+        self.status=status
+        super().__init__("API request failed: HTTP "+str(status))
+
 def api_json(url, method="GET", body=None, headers=None):
     data=json.dumps(body).encode("utf-8") if body is not None else None
     request=urllib.request.Request(url,data=data,method=method,headers=headers or {})
@@ -41,7 +46,7 @@ def api_json(url, method="GET", body=None, headers=None):
             return json.loads(body) if body else None
     except urllib.error.HTTPError as error:
         # Never emit request headers or API keys.
-        raise RuntimeError("API request failed: HTTP "+str(error.code)) from None
+        raise ApiHTTPError(error.code) from None
 
 class Store:
     def __init__(self,key):
@@ -75,7 +80,7 @@ class Store:
         row={"job_key":JOB,
              "status":"import_complete" if state.get("finished") else "importing",
              "sets_total":len(state.get("sets") or []),
-             "sets_complete":int(state.get("next_set",0)),
+             "sets_complete":int(state.get("next_set",0))-len(state.get("deferred_sets",{})),
              "cards_imported":int(state.get("cards_imported",0)),
              "updated_at":datetime.now(timezone.utc).isoformat()}
         self.upsert("cv_admin_job_progress",[row])
@@ -180,17 +185,50 @@ def step(state,fetch,write,cap=DAILY_CAP,max_requests=REQUEST_CAP,day=None,daily
         enrich_checkpoint_sets(state,fetch("/sets"))
         requests+=1
         write(state,[])
-    while today<allowance and requests<max_requests and state["next_set"]<len(state["sets"]):
-        current=state["sets"][state["next_set"]]
+    deferred=state.setdefault("deferred_sets",{})
+    while today<allowance and requests<max_requests:
+        retry=state["next_set"]>=len(state["sets"])
+        if retry:
+            key=next((key for key,item in deferred.items() if item["last_404_day"]!=day),None)
+            if key is None:
+                break
+            cursor=deferred[key]
+            index=cursor["set_index"]
+        else:
+            cursor=state
+            index=state["next_set"]
+        current=state["sets"][index]
+        key=current["set_id"]
+
+        def advance_set():
+            if retry:
+                del deferred[key]
+            else:
+                state["next_set"]+=1
+                state["next_page"]=1
+                state["next_offset"]=0
+
         if provider_language(current) not in ("eng","jap") or "energies" in current["name"].lower():
-            state["next_set"]+=1
-            state["next_page"]=1
-            state["next_offset"]=0
+            advance_set()
             write(state,[])
             continue
-        path="/sets/"+urllib.parse.quote(current["set_id"],safe="")+"?page="+str(state["next_page"])+"&limit="+str(PAGE_SIZE)
-        payload=fetch(path)
+        path="/sets/"+urllib.parse.quote(key,safe="")+"?page="+str(cursor["next_page"])+"&limit="+str(PAGE_SIZE)
         requests+=1
+        try:
+            payload=fetch(path)
+        except ApiHTTPError as error:
+            if error.status!=404:
+                raise
+            page=cursor["next_page"]
+            offset=cursor["next_offset"]
+            if not retry:
+                advance_set()
+            deferred[key]={"set_index":index,"next_page":page,"next_offset":offset,
+                           "last_404_day":day}
+            print(json.dumps({"status":"set_deferred","set_id":key,
+                              "page":page,"offset":offset,"http_status":404}))
+            write(state,[])
+            continue
         items=payload.get("cards")
         metadata=payload.get("set")
         if not isinstance(items,list) or not isinstance(metadata,dict):
@@ -203,9 +241,9 @@ def step(state,fetch,write,cap=DAILY_CAP,max_requests=REQUEST_CAP,day=None,daily
         if page_language and provider_language({"language":page_language})!=provider_language(current):
             raise RuntimeError("PokéWallet set language mismatch; checkpoint preserved")
         total=int(metadata.get("total_cards") or 0)
-        if not items and (state["next_page"]-1)*PAGE_SIZE<total:
+        if not items and (cursor["next_page"]-1)*PAGE_SIZE<total:
             raise RuntimeError("Unexpected empty PokéWallet page")
-        offset=int(state.get("next_offset",0))
+        offset=int(cursor.get("next_offset",0))
         if offset>len(items):raise RuntimeError("Resume offset exceeds page length")
         rows=[]
         while offset<len(items) and today<allowance:
@@ -216,14 +254,12 @@ def step(state,fetch,write,cap=DAILY_CAP,max_requests=REQUEST_CAP,day=None,daily
                 rows.append(card)
                 today+=1
         if offset<len(items):
-            state["next_offset"]=offset
-        elif state["next_page"]*PAGE_SIZE<total or len(items)==PAGE_SIZE and not total:
-            state["next_page"]+=1
-            state["next_offset"]=0
+            cursor["next_offset"]=offset
+        elif cursor["next_page"]*PAGE_SIZE<total or len(items)==PAGE_SIZE and not total:
+            cursor["next_page"]+=1
+            cursor["next_offset"]=0
         else:
-            state["next_set"]+=1
-            state["next_page"]=1
-            state["next_offset"]=0
+            advance_set()
         catalog_rows=[]
         for card in rows:
             info=card["card_info"]
@@ -239,9 +275,9 @@ def step(state,fetch,write,cap=DAILY_CAP,max_requests=REQUEST_CAP,day=None,daily
         state["cards_imported"]+=len(rows)
         state["daily_imported"]+=len(rows)
         write(state,catalog_rows)
-    state["finished"]=state["next_set"]>=len(state["sets"]) and bool(state["sets"])
+    state["finished"]=state["next_set"]>=len(state["sets"]) and bool(state["sets"]) and not deferred
     write(state,[])
-    return {"today":today,"requests":requests,"sets_complete":state["next_set"],
+    return {"today":today,"requests":requests,"sets_complete":state["next_set"]-len(deferred),"sets_deferred":len(deferred),
             "sets_total":len(state["sets"]),"cards_imported":state["cards_imported"],"daily_imported":state["daily_imported"],
             "finished":state["finished"]}
 
@@ -267,6 +303,7 @@ def main():
         state["next_page"]=1
         state["next_offset"]=0
         state["finished"]=False
+        state.pop("deferred_sets",None)
         state["language_scope"]="eng+jap"
         store.save(state)
     last=[0.]
@@ -278,11 +315,12 @@ def main():
         reservation=quota.reserve(store.headers,"metadata")
         if not reservation["allowed"]:
             raise RuntimeError("Shared PokéWallet daily quota exhausted before metadata request")
-        data=api_json(PW_URL+path,headers={"X-API-Key":pw_key,
-                       "User-Agent":"CardVector-Daily-Importer/1.0"})
-        last[0]=time.monotonic()
-        count[0]+=1
-        return data
+        try:
+            return api_json(PW_URL+path,headers={"X-API-Key":pw_key,
+                            "User-Agent":"CardVector-Daily-Importer/1.0"})
+        finally:
+            last[0]=time.monotonic()
+            count[0]+=1
     def write(checkpoint,rows):
         store.insert_new_cards(rows)
         store.save(checkpoint)
