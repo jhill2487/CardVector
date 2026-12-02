@@ -30,7 +30,7 @@ MANUAL_TOPUP_CAP=250
 MANUAL_DAILY_CEILING=1000
 PAGE_SIZE=200
 REQUEST_CAP=40
-INTERVAL_SECONDS=36
+INTERVAL_SECONDS=12
 
 def api_json(url, method="GET", body=None, headers=None):
     data=json.dumps(body).encode("utf-8") if body is not None else None
@@ -251,10 +251,11 @@ def main():
     if not pw_key or not db_key:
         raise SystemExit("Required GitHub Actions secrets are not configured")
     store=Store(db_key)
-    allowance=quota.metadata_allowance(store.headers,metadata_only=True)
+    allowance=min(quota.metadata_allowance(store.headers,metadata_only=True),
+                  quota.hourly_remaining(store.headers))
     if allowance==0:
         print(json.dumps({"status":"quota_exhausted","metadata_requests":0,
-                          "reason":"PokéWallet daily API request limit reached"}))
+                          "reason":"PokéWallet hourly or daily API request limit reached"}))
         return
     state=store.get() or make_state()
     if state.get("version")!=2:
