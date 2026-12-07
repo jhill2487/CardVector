@@ -184,11 +184,11 @@ def classify(rows,keys):
         "set_folders_with_std_files":len(english)},sort_keys=True),flush=True)
     for kind,items in sorted(examples.items()):
         print(json.dumps({"category":kind,"samples":items}),flush=True)
-    ranked=sorted(by_set.items(),key=lambda it:-it[1]["high-confidence-base-art"])
+    ranked=sorted(by_set.items(),key=lambda it:-per_set[it[0]]["high-confidence-base-art"])
     for setid,counts in ranked[:20]:
         print(json.dumps({"set_id":setid,"set_name":by_set[setid][0]["set_name"],
                           "counts":dict(counts)}),flush=True)
-    print(json.dumps({"writes":0,"pokewallet_api_requests":0,
+    for folder in ("fusion-strike","base-set","evolving-skies","paldea-evolved","paradox-rift","sword-shield-promos","perfect-order","ascended-heroes"):\n        samples=[k for k in keys if ("/"+folder+"/") in k][:5]\n        print(json.dumps({"sample_folder":folder,"sample_paths":samples}),flush=True)\n    print(json.dumps({"writes":0,"pokewallet_api_requests":0,
                       "image_downloads":0,"approved_matches_modified":0}),flush=True)
 
 def main():
