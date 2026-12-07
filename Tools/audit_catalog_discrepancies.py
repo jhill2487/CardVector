@@ -13,10 +13,8 @@ from import_pokewallet_catalog import normalize_card
 from pokewallet_api_budget import reserve, hourly_remaining, metadata_allowance
 
 TARGETS = [
-    ("22880", "Prize Pack Series Cards", "eng"),
-    ("24425", "Special Box Collections", "jap"),
-    ("24468", "Triple Starter Deck Set VMAX", "jap"),
-    ("24489", "Limited Collection Master Battle Set", "jap"),
+    ("2374", "Miscellaneous Cards & Products", "eng"),
+    ("24451", "ME: Mega Evolution Promo", "eng"),
 ]
 
 def stored_ids(store, set_id):
@@ -92,9 +90,9 @@ def main():
     store=Store(secret)
     available=min(hourly_remaining(store.headers),
                   metadata_allowance(store.headers,metadata_only=True))
-    if available<12:
+    if available<6:
         print(json.dumps({"status":"skipped","hourly_or_daily_remaining":available,
-                          "minimum_required":12}))
+                          "minimum_required":6}))
         return
     for set_id,name,language in TARGETS:
         inspect(store,key,secret,set_id,name,language)
