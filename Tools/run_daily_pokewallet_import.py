@@ -21,7 +21,7 @@ from import_pokewallet_catalog import order_sets_newest_first, normalize_card
 from pokewallet_set_language import set_language
 import pokewallet_api_budget as quota
 from pokewallet_market_metadata import market_rows
-from pokewallet_metadata_reconciliation import catalog_counts, build_queue
+from pokewallet_metadata_reconciliation import catalog_counts, build_queue, prioritized_repair_key
 
 SUPABASE_URL="https://iqdpfgpkagjxzedfxrvn.supabase.co/rest/v1/"
 PW_URL="https://api.pokewallet.io"
@@ -203,9 +203,7 @@ def step(state,fetch,write,cap=DAILY_CAP,max_requests=REQUEST_CAP,day=None,daily
                 cursor=deferred[key]
             else:
                 repairs=state.get("repair_sets") or {}
-                key=next((k for k,item in repairs.items()
-                          if item.get("last_attempt_day")!=day and
-                          item.get("next_attempt_day",day)<=day),None)
+                key=prioritized_repair_key(repairs,day)
                 if key is None:
                     break
                 cursor=repairs[key]
