@@ -13,6 +13,8 @@ IMAGE_EXT = (".jpg", ".jpeg", ".png", ".webp")
 
 def classify_key(key):
     parts = key.strip("/").split("/")
+    if parts[:3] == ["archive", "Pokemon TCG", "Pokemon TCG"]:
+        return ("legacy-english", parts[3] if len(parts) > 3 else "(root)")
     if parts[:2] == ["Pokemon TCG", "Pokemon TCG"]:
         return ("legacy-english", parts[2] if len(parts) > 2 else "(root)")
     if parts[:1] == ["archive"] and len(parts)>2:
