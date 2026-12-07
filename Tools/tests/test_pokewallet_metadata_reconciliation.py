@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 
-from pokewallet_metadata_reconciliation import catalog_counts, build_queue
+from pokewallet_metadata_reconciliation import catalog_counts, build_queue, prioritized_repair_key
 from run_daily_pokewallet_import import make_state, step, ApiHTTPError
 
 
@@ -74,6 +74,20 @@ class ReconciliationTests(unittest.TestCase):
         self.assertEqual(result["sets_incomplete"],1)
         self.assertNotIn("last_attempt_day",state["repair_sets"]["1"])
         self.assertEqual(state["repair_sets"]["1"]["next_attempt_day"],"2026-12-07")
+
+    def test_prioritize_confirmed_unnumbered_then_zero_count_sets(self):
+        repairs={
+            "888":{"stored_at_scan":12,"expected_at_scan":60,"next_attempt_day":"2026-12-07"},
+            "23973":{"stored_at_scan":0,"expected_at_scan":121,"next_attempt_day":"2026-12-07"},
+            "777":{"stored_at_scan":0,"expected_at_scan":300,"next_attempt_day":"2026-12-07"},
+        }
+        self.assertEqual(prioritized_repair_key(repairs,"2026-12-07"),"23973")
+        repairs["23973"]["last_attempt_day"]="2026-12-07"
+        self.assertEqual(prioritized_repair_key(repairs,"2026-12-07"),"777")
+        repairs["777"]["next_attempt_day"]="2026-12-09"
+        self.assertEqual(prioritized_repair_key(repairs,"2026-12-07"),"888")
+        repairs["888"]["last_attempt_day"]="2026-12-07"
+        self.assertIsNone(prioritized_repair_key(repairs,"2026-12-07"))
 
     def test_404_repair_is_not_retried_repeatedly_on_same_day(self):
         state=make_state()
