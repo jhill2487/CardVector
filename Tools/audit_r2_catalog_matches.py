@@ -33,9 +33,27 @@ SPECIAL = re.compile(
     r"shadowless|cosmos holo|cosmo holo|stamped|stamp|"
     r"gold bordered|general mills|build a bear|toys r us|"
     r"non holo|nonholo|holo variant|galaxy holo)\b", re.I)
-FILE_NUMBER = re.compile(
-    r"^([a-z0-9-]+)_en_([a-z0-9-]+)_std\.(?:jpg|jpeg|png|webp)$", re.I)
-PRINT_ID = re.compile(r"(?:pk_)?([0-9a-f]{16})(?:\\.[a-z]+)$", re.I)
+# R2 mixes modern filenames, legacy pkmncards-style files, and promo keys.
+IMAGE_SUFFIX = re.compile(r"\.(?:jpg|jpeg|png|webp)$", re.I)
+PRINT_ID = re.compile(r"_([0-9a-f]{16})\.(?:jpg|jpeg|png|webp)$", re.I)
+
+def parse_standard_filename(filename):
+    """Return (provider_set_code, collector_number, card_name_if_embedded)."""
+    stem=IMAGE_SUFFIX.sub("",filename)
+    m=re.fullmatch(r"([a-z0-9-]+)_en_([a-z0-9-]+)(?:_std)?",stem,re.I)
+    if m:
+        return m.group(1).lower(),canon_number(m.group(2)),None
+    m=re.fullmatch(r"en_US-([a-z0-9_]+)-([a-z0-9]+)-(.+)",stem,re.I)
+    if m:
+        return m.group(1).lower(),canon_number(m.group(2)),slug(m.group(3))
+    m=re.fullmatch(r"(.+)-base-set-bs-(\d+)",stem,re.I)
+    if m:
+        return "bs",canon_number(m.group(2)),slug(m.group(1))
+    # Additional historic two-to-six letter expansion codes, e.g. jungle-ju.
+    m=re.fullmatch(r"(.+)-([a-z]{2,6})-(\d+)",stem,re.I)
+    if m:
+        return m.group(2).lower(),canon_number(m.group(3)),slug(m.group(1))
+    return None
 
 def slug(s):
     s=unicodedata.normalize("NFKD", str(s or ""))
@@ -46,7 +64,11 @@ def set_slugs(name):
     name=str(name or "")
     # Strip series prefix but do not conflate similarly named releases.
     tail=name.split(":",1)[-1].strip() if ":" in name else name
-    return {slug(tail),slug(name)}
+    results={slug(tail),slug(name)}
+    # PokéWallet prefixes many Sun & Moon entries with "SM - ".
+    no_era=re.sub(r"^(?:SM|SWSH|SV|XY)\s*-\s*","",name,flags=re.I)
+    results.add(slug(no_era))
+    return results
 
 def canon_number(s):
     s=str(s or "").split("/")[0].strip().lower()
@@ -103,10 +125,10 @@ def classify(rows,keys):
         if source=="pokewallet":
             m=PRINT_ID.search(filename)
             if m:direct[m.group(1).lower()].append((folder,rel))
-        match=FILE_NUMBER.fullmatch(filename)
-        if match and source in ("english","set-archive"):
-            english[slug(folder)].append((match.group(1).lower(),
-                                         canon_number(match.group(2)),rel))
+        parsed_filename=parse_standard_filename(filename)
+        if parsed_filename and source in ("english","set-archive"):
+            code,number,embedded_name=parsed_filename
+            english[slug(folder)].append((code,number,embedded_name,rel))
         evidence[source]+=1
     by_set=collections.defaultdict(list)
     for card in rows:by_set[card["set_id"]].append(card)
@@ -135,9 +157,9 @@ def classify(rows,keys):
             method="unique-set-folder"
         folder_keys=english.get(folder,[]) if folder else []
         number_index=collections.defaultdict(list)
-        for code,number,path in folder_keys:
+        for code,number,embedded_name,path in folder_keys:
             if not required_code or code==required_code:
-                number_index[number].append(path)
+                number_index[number].append((path,embedded_name))
         number_count=collections.Counter(canon_number(c["card_number"])
                                          for c in cards if c.get("card_number"))
         for card in cards:
@@ -163,7 +185,9 @@ def classify(rows,keys):
                     kind="special-printing-needs-review"
                 else:
                     number=canon_number(card["card_number"])
-                    candidates=set(number_index.get(number,[]))
+                    raw_candidates=number_index.get(number,[])
+                    candidates={path for path,embedded_name in raw_candidates
+                        if not embedded_name or embedded_name==slug(card["card_name"])}
                     if len(candidates)==1 and number_count[number]==1:
                         kind="high-confidence-base-art"
                         path=next(iter(candidates))
