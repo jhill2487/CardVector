@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/daily-pokewallet-import.yml'
       - 'Tools/run_daily_pokewallet_import.py'
+      - 'Tools/import_pokewallet_catalog.py'
       - 'Tools/pokewallet_metadata_reconciliation.py'
       - 'Tools/tests/test_pokewallet_metadata_reconciliation.py'
       - 'Tools/tests/test_daily_pokewallet_import.py'
