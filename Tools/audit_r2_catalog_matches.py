@@ -35,7 +35,7 @@ SPECIAL = re.compile(
     r"non holo|nonholo|holo variant|galaxy holo)\b", re.I)
 FILE_NUMBER = re.compile(
     r"^([a-z0-9-]+)_en_([a-z0-9-]+)_std\.(?:jpg|jpeg|png|webp)$", re.I)
-PRINT_ID = re.compile(r"pk_([0-9a-f]{16})[0-9a-f]+", re.I)
+PRINT_ID = re.compile(r"(?:pk_)?([0-9a-f]{16})(?:\\.[a-z]+)$", re.I)
 
 def slug(s):
     s=unicodedata.normalize("NFKD", str(s or ""))
