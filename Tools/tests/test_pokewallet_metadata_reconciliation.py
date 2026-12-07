@@ -52,7 +52,7 @@ class ReconciliationTests(unittest.TestCase):
 
     def test_no_progress_backoff_then_retry(self):
         state=make_state()
-        state.update({"sets":[item("1",100)],"next_set":1,
+        state.update({"directory_enriched":True,"sets":[item("1",100)],"next_set":1,
                       "repair_sets":{"1":{"set_index":0,"next_page":1,"next_offset":0,
                                           "last_attempt_day":"2026-12-06",
                                           "last_attempt_count":0}}})
