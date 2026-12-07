@@ -1,0 +1,29 @@
+name: Audit remaining PokéWallet set discrepancies
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/audit-catalog-discrepancies.yml'
+      - 'Tools/audit_catalog_discrepancies.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pokewallet-metadata
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      POKEWALLET_API_KEY: ${{ secrets.POKEWALLET_API_KEY }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile audit script
+        run: python -m py_compile Tools/audit_catalog_discrepancies.py
+      - name: Inspect provider cards without writing catalog records
+        run: python Tools/audit_catalog_discrepancies.py
