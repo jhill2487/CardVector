@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/diagnose-pokewallet-metadata-gaps.yml'
+      - 'Tools/diagnose_pokewallet_metadata_gaps.py'
   workflow_dispatch:
 permissions:
   contents: read
