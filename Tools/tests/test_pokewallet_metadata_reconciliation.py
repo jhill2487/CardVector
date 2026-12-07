@@ -64,6 +64,17 @@ class ReconciliationTests(unittest.TestCase):
         build_queue(state,{}, "2026-12-09")
         self.assertEqual(state["repair_sets"]["1"]["next_attempt_day"],"2026-12-09")
 
+    def test_normalization_upgrade_resets_old_cooldown_once(self):
+        state=make_state()
+        state.update({"sets":[item("1",100)],"next_set":1,
+                      "repair_sets":{"1":{"set_index":0,"next_page":1,"next_offset":0,
+                                          "last_attempt_day":"2026-12-07",
+                                          "last_attempt_count":0}}})
+        result=build_queue(state,{}, "2026-12-07", reset_retries=True)
+        self.assertEqual(result["sets_incomplete"],1)
+        self.assertNotIn("last_attempt_day",state["repair_sets"]["1"])
+        self.assertEqual(state["repair_sets"]["1"]["next_attempt_day"],"2026-12-07")
+
     def test_404_repair_is_not_retried_repeatedly_on_same_day(self):
         state=make_state()
         state.update({"directory_enriched":True,"sets":[item("1",100)],"next_set":1,
