@@ -338,7 +338,9 @@ def main():
         store.save(state)
     # Scan the actual database once per UTC day after the initial set traversal.
     # This detects zero-record and partly imported sets without re-fetching all API pages.
-    scan_day=quota.utc_day()
+    # Retry scheduling must use the same New York calendar day as step().
+    # UTC midnight otherwise creates tomorrow's repair queue during US evening.
+    scan_day=datetime.now(ZoneInfo('America/New_York')).date().isoformat()
     if state.get("next_set",0)>=len(state.get("sets") or []) and state.get("sets") and state.get("reconcile_scan_day")!=scan_day:
         result=build_queue(state,store.catalog_counts(),scan_day)
         store.save(state)
