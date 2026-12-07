@@ -27,13 +27,13 @@ def catalog_counts(fetch_page):
         offset += len(rows)
 
 
-def build_queue(state, counts, day):
+def build_queue(state, counts, day, reset_retries=False):
     """Reconcile provider printing counts against unique catalog rows.
 
     Preserve retry state/cursors across scans. Do not queue zero-count sets,
     unknown languages, energy sets, or separately deferred 404 endpoints.
     """
-    previous = state.get("repair_sets") or {}
+    previous = {} if reset_retries else (state.get("repair_sets") or {})
     deferred = state.get("deferred_sets") or {}
     pending = {}
     gaps = 0
