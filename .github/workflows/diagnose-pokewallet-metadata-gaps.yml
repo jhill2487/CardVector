@@ -1,0 +1,28 @@
+name: Diagnose PokéWallet metadata gaps
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/diagnose-pokewallet-metadata-gaps.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pokewallet-metadata
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      POKEWALLET_API_KEY: ${{ secrets.POKEWALLET_API_KEY }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate diagnostic code
+        run: python -m py_compile Tools/diagnose_pokewallet_metadata_gaps.py
+      - name: Inspect representative provider card pages without writing cards
+        run: python Tools/diagnose_pokewallet_metadata_gaps.py
