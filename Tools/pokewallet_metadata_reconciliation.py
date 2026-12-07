@@ -71,3 +71,28 @@ def build_queue(state, counts, day, reset_retries=False):
     state["reconcile_missing_records"] = gaps
     state["finished"] = False if pending or deferred else bool(state.get("sets")) and state.get("next_set", 0) >= len(state["sets"])
     return {"sets_incomplete": len(pending), "missing_printings": gaps}
+
+# Confirmed in a live provider sample: these set pages include unnumbered
+# card records that the previous normalization skipped.
+CONFIRMED_UNNUMBERED_SET_IDS = frozenset(("23721", "23973", "23729", "23330"))
+
+
+def prioritized_repair_key(repairs, day):
+    """Return one eligible set ID, preferring proven unnumbered-card gaps.
+
+    A retry only starts when its checkpoint/cooldown permits it; the function
+    does not move or reset any in-progress cursor.
+    """
+    eligible = [(key, row) for key, row in repairs.items()
+                if row.get("last_attempt_day") != day
+                and row.get("next_attempt_day", day) <= day]
+    if not eligible:
+        return None
+    def rank(entry):
+        key, row = entry
+        stored = int(row.get("stored_at_scan") or 0)
+        expected = int(row.get("expected_at_scan") or 0)
+        return (0 if key in CONFIRMED_UNNUMBERED_SET_IDS else 1,
+                0 if stored == 0 else 1,
+                -(expected - stored), key)
+    return min(eligible, key=rank)[0]
