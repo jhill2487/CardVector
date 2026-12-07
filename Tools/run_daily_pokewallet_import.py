@@ -341,8 +341,12 @@ def main():
     # Retry scheduling must use the same New York calendar day as step().
     # UTC midnight otherwise creates tomorrow's repair queue during US evening.
     scan_day=datetime.now(ZoneInfo('America/New_York')).date().isoformat()
-    if state.get("next_set",0)>=len(state.get("sets") or []) and state.get("sets") and state.get("reconcile_scan_day")!=scan_day:
-        result=build_queue(state,store.catalog_counts(),scan_day)
+    repair_rules_changed=state.get("reconcile_rule_version")!=2
+    if (state.get("next_set",0)>=len(state.get("sets") or []) and state.get("sets")
+            and (state.get("reconcile_scan_day")!=scan_day or repair_rules_changed)):
+        result=build_queue(state,store.catalog_counts(),scan_day,
+                           reset_retries=repair_rules_changed)
+        state["reconcile_rule_version"]=2
         store.save(state)
         store.publish(state)
         print(json.dumps({"status":"metadata_reconciliation","result":result}))
