@@ -21,6 +21,7 @@ from import_pokewallet_catalog import order_sets_newest_first, normalize_card
 from pokewallet_set_language import set_language
 import pokewallet_api_budget as quota
 from pokewallet_market_metadata import market_rows
+from pokewallet_metadata_reconciliation import catalog_counts, build_queue
 
 SUPABASE_URL="https://iqdpfgpkagjxzedfxrvn.supabase.co/rest/v1/"
 PW_URL="https://api.pokewallet.io"
@@ -76,11 +77,18 @@ class Store:
     def save(self,state):
         self.upsert("cv_admin_pokewallet_import_state",[{"job_key":JOB,"state":state,
                                         "updated_at":datetime.now(timezone.utc).isoformat()}])
+    def catalog_counts(self):
+        def page(offset,limit):
+            query=urllib.parse.urlencode({"select":"set_id","order":"provider_id.asc",
+                                          "limit":str(limit),"offset":str(offset)})
+            return api_json(SUPABASE_URL+"cv_admin_pokewallet_catalog?"+query,
+                            headers=self.headers)
+        return catalog_counts(page)
     def publish(self,state):
         row={"job_key":JOB,
              "status":"import_complete" if state.get("finished") else "importing",
              "sets_total":len(state.get("sets") or []),
-             "sets_complete":int(state.get("next_set",0))-len(state.get("deferred_sets",{})),
+             "sets_complete":int(state.get("next_set",0))-len(state.get("deferred_sets",{}))-len(state.get("repair_sets",{})),
              "cards_imported":int(state.get("cards_imported",0)),
              "updated_at":datetime.now(timezone.utc).isoformat()}
         self.upsert("cv_admin_job_progress",[row])
@@ -188,11 +196,20 @@ def step(state,fetch,write,cap=DAILY_CAP,max_requests=REQUEST_CAP,day=None,daily
     deferred=state.setdefault("deferred_sets",{})
     while today<allowance and requests<max_requests:
         retry=state["next_set"]>=len(state["sets"])
+        repair=False
         if retry:
             key=next((key for key,item in deferred.items() if item["last_404_day"]!=day),None)
-            if key is None:
-                break
-            cursor=deferred[key]
+            if key is not None:
+                cursor=deferred[key]
+            else:
+                repairs=state.get("repair_sets") or {}
+                key=next((k for k,item in repairs.items()
+                          if item.get("last_attempt_day")!=day and
+                          item.get("next_attempt_day",day)<=day),None)
+                if key is None:
+                    break
+                cursor=repairs[key]
+                repair=True
             index=cursor["set_index"]
         else:
             cursor=state
@@ -201,7 +218,12 @@ def step(state,fetch,write,cap=DAILY_CAP,max_requests=REQUEST_CAP,day=None,daily
         key=current["set_id"]
 
         def advance_set():
-            if retry:
+            if repair:
+                cursor["last_attempt_day"]=day
+                cursor["last_attempt_count"]=cursor.get("stored_at_scan",0)
+                cursor["next_page"]=1
+                cursor["next_offset"]=0
+            elif retry:
                 del deferred[key]
             else:
                 state["next_set"]+=1
@@ -221,10 +243,17 @@ def step(state,fetch,write,cap=DAILY_CAP,max_requests=REQUEST_CAP,day=None,daily
                 raise
             page=cursor["next_page"]
             offset=cursor["next_offset"]
-            if not retry:
-                advance_set()
-            deferred[key]={"set_index":index,"next_page":page,"next_offset":offset,
-                           "last_404_day":day}
+            if repair:
+                cursor["last_attempt_day"]=day
+                cursor["last_attempt_count"]=cursor.get("stored_at_scan",0)
+                cursor["next_page"]=1
+                cursor["next_offset"]=0
+                cursor["next_attempt_day"]=day
+            else:
+                if not retry:
+                    advance_set()
+                deferred[key]={"set_index":index,"next_page":page,"next_offset":offset,
+                               "last_404_day":day}
             print(json.dumps({"status":"set_deferred","set_id":key,
                               "page":page,"offset":offset,"http_status":404}))
             write(state,[])
@@ -275,9 +304,10 @@ def step(state,fetch,write,cap=DAILY_CAP,max_requests=REQUEST_CAP,day=None,daily
         state["cards_imported"]+=len(rows)
         state["daily_imported"]+=len(rows)
         write(state,catalog_rows)
-    state["finished"]=state["next_set"]>=len(state["sets"]) and bool(state["sets"]) and not deferred
+    state["finished"]=state["next_set"]>=len(state["sets"]) and bool(state["sets"]) and not deferred and not state.get("repair_sets")
     write(state,[])
-    return {"today":today,"requests":requests,"sets_complete":state["next_set"]-len(deferred),"sets_deferred":len(deferred),
+    return {"today":today,"requests":requests,"sets_complete":state["next_set"]-len(deferred)-len(state.get("repair_sets",{})),"sets_deferred":len(deferred),
+            "sets_needing_reconciliation":len(state.get("repair_sets",{})),
             "sets_total":len(state["sets"]),"cards_imported":state["cards_imported"],"daily_imported":state["daily_imported"],
             "finished":state["finished"]}
 
@@ -306,6 +336,14 @@ def main():
         state.pop("deferred_sets",None)
         state["language_scope"]="eng+jap"
         store.save(state)
+    # Scan the actual database once per UTC day after the initial set traversal.
+    # This detects zero-record and partly imported sets without re-fetching all API pages.
+    scan_day=quota.utc_day()
+    if state.get("next_set",0)>=len(state.get("sets") or []) and state.get("sets") and state.get("reconcile_scan_day")!=scan_day:
+        result=build_queue(state,store.catalog_counts(),scan_day)
+        store.save(state)
+        store.publish(state)
+        print(json.dumps({"status":"metadata_reconciliation","result":result}))
     last=[0.]
     count=[0]
     def fetch(path):
