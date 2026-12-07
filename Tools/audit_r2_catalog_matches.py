@@ -187,7 +187,7 @@ def classify(rows,keys):
     ranked=sorted(by_set.items(),key=lambda it:-per_set[it[0]]["high-confidence-base-art"])
     for setid,counts in ranked[:20]:
         print(json.dumps({"set_id":setid,"set_name":by_set[setid][0]["set_name"],
-                          "counts":dict(counts)}),flush=True)
+                          "counts":dict(per_set[setid])}),flush=True)
     for folder in ("fusion-strike","base-set","evolving-skies","paldea-evolved","paradox-rift","sword-shield-promos","perfect-order","ascended-heroes"):
         samples=[k for k in keys if ("/"+folder+"/") in k][:5]
         print(json.dumps({"sample_folder":folder,"sample_paths":samples}),flush=True)
