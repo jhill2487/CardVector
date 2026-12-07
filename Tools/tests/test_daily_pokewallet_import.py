@@ -122,6 +122,33 @@ class DailyTests(unittest.TestCase):
         self.assertTrue(result["finished"])
         self.assertEqual(len(imported),9)
 
+    def test_unnumbered_physical_cards_are_imported_as_null_without_affecting_numbered(self):
+        state=mod.make_state()
+        state.update({"directory_enriched":True,"sets":[{"set_id":"23721",
+                      "name":"Expansion Pack","language":"jap","card_count":2}]})
+        rows=[
+            {"id":"pk_unnumbered","card_info":{"name":"Japanese Pikachu","product_type":"card"}},
+            {"id":"pk_numbered","card_info":{"name":"Charizard","card_number":"004/102",
+                                                "product_type":"card"}},
+            {"id":"pk_sealed","card_info":{"name":"Booster Box","product_type":"sealed"}},
+            {"id":"","card_info":{"name":"Unidentified card","product_type":"card"}}
+        ]
+        saved=[]
+        def fetch(path):
+            return {"set":{"set_id":"23721","language":"jap","total_cards":4},"cards":rows}
+        result=mod.step(state,fetch,lambda _,data:saved.extend(data),day="2026-12-07")
+        self.assertEqual(result["today"],2)
+        self.assertEqual(len(saved),2)
+        self.assertEqual(saved[0]["provider_id"],"pk_unnumbered")
+        self.assertIsNone(saved[0]["card_number"])
+        self.assertEqual(saved[1]["card_number"],"004/102")
+        self.assertTrue(state["finished"])
+
+    def test_normalized_card_missing_id_is_rejected(self):
+        result=mod.normalize_card({"card_info":{"name":"Pikachu"}},
+                                  {"set_id":"1","name":"Test"})
+        self.assertIsNone(result)
+
     def test_provider_records_have_variants_without_image_reconciliation(self):
         state=mod.make_state()
         example={"id":"pk_heracross","card_info":{"name":"Heracross",
