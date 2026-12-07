@@ -75,12 +75,16 @@ def normalize_card(row, set_row):
     if not isinstance(info, dict) or info.get("product_type") == "sealed":
         return None
     name = info.get("clean_name") or info.get("name")
+    identity = str(row.get("id") or "").strip()
+    # Many legitimate historical printings are unnumbered. Store NULL instead
+    # of inventing a number, while keeping the provider ID as the stable key.
     number = info.get("card_number")
-    if not name or not number:
+    number = str(number).strip() if number is not None else None
+    if not name or not identity:
         return None
-    return {"id": str(row.get("id") or ""), "card_info": {
+    return {"id": identity, "card_info": {
         "name": str(name), "set_name": str(set_row["name"]),
-        "set_id": str(set_row["set_id"]), "card_number": str(number),
+        "set_id": str(set_row["set_id"]), "card_number": number or None,
         "variants": info.get("variants") if isinstance(info.get("variants"), list) else []
     }}
 
