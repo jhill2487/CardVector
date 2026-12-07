@@ -90,6 +90,11 @@ def catalog(store):
         offset+=len(page)
     return rows
 
+def set_languages(store):
+    q=urllib.parse.urlencode({"select":"set_id,language","limit":"1000"})
+    rows=api_json(SUPABASE_URL+"cv_admin_set_languages?"+q,headers=store.headers)
+    return {row["set_id"]:row["language"] for row in rows}
+
 def artwork_keys():
     client=r2_client()
     bucket=os.environ["R2_BUCKET"]
@@ -114,7 +119,7 @@ def folder_and_filename(key):
         return "set-archive",parts[0],parts[-1],rel
     return None
 
-def classify(rows,keys):
+def classify(rows,keys,languages):
     english=collections.defaultdict(list)
     direct=collections.defaultdict(list)
     evidence=collections.Counter()
@@ -150,8 +155,8 @@ def classify(rows,keys):
             folder=slug(folder)
             method="verified-registry"
         else:
-            hits=[x for x in set_slugs(name) if x in english and
-                  len(slug_sets[x])==1]
+            hits=[x for x in set_slugs(name) if languages.get(setid)=="eng"
+                  and x in english and len(slug_sets[x])==1]
             folder=hits[0] if len(set(hits))==1 and hits else None
             required_code=None
             method="unique-set-folder"
@@ -170,8 +175,9 @@ def classify(rows,keys):
                 # Exact provider ID fingerprint archived by PokéWallet is the
                 # strongest signal, but still requires unambiguous identity.
                 fingerprint=pid[3:19].lower() if pid.startswith("pk_") else ""
-                exact=[(f,p) for f,p in direct.get(fingerprint,[])
-                       if f==slug(name) or f in set_slugs(name)]
+                # The first 16 hex characters are from the exact provider ID;
+                # the R2 directory name is not needed to establish identity.
+                exact=list(direct.get(fingerprint,[]))
                 if len(exact)==1:
                     kind="provider-id-image"
                     path=exact[0][1]
@@ -224,6 +230,6 @@ def main():
         if not os.environ.get(key):
             raise SystemExit("Missing required audit credential: "+key)
     store=Store(os.environ["SUPABASE_SERVICE_ROLE_KEY"])
-    classify(catalog(store),artwork_keys())
+    classify(catalog(store),artwork_keys(),set_languages(store))
 
 if __name__=="__main__":main()
