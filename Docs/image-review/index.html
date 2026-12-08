@@ -460,7 +460,7 @@ function detail(card,review){
    // Manual path changes that are not staged must still match a verified
    // indexed image in the same set folder.
    const staged=eligibleStagedCard(card,review);
-   if(value==="approved"&&!staged&&!found.some(x=>x.r.path.replace(/^archive\\//,"")===path)){cardMessage("Approval blocked: image is not staged or verified for this card.",true);return;}
+   if(value==="approved"&&!staged&&!found.some(x=>x.r.path.replace(/^archive\//,"")===path)){cardMessage("Approval blocked: image is not staged or verified for this card.",true);return;}
    if(value==="approved"&&!staged&&!verifiedFolderFor(card.set_id)&&!folderAllowedForSet(card.set_id,temporaryFolder?.folder)){cardMessage("Approval blocked: select the correct set-specific R2 folder.",true);return;}
    if(value==="approved"&&!window.confirm("Save this approved image to the private catalog? Public search will not change."))return;
    cardMessage("Saving review decision…");
