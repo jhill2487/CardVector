@@ -223,6 +223,7 @@ def classify(rows,keys,languages):
         print(json.dumps({"sample_folder":folder,"sample_paths":samples}),flush=True)
     print(json.dumps({"writes":0,"pokewallet_api_requests":0,
                       "image_downloads":0,"approved_matches_modified":0}),flush=True)
+    return proposals
 
 def main():
     for key in ("SUPABASE_SERVICE_ROLE_KEY","R2_ACCOUNT_ID",
