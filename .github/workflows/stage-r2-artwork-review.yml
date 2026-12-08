@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/stage-r2-artwork-review.yml'
+      - 'Tools/stage_r2_artwork_review.py'
   workflow_dispatch:
 permissions:
   contents: read
