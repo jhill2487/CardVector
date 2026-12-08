@@ -15,8 +15,21 @@ jobs:
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
     steps:
       - uses: actions/checkout@v4
-      - name: Verify Image Review JavaScript syntax
-        run: node --test Docs/tests/image-review.test.cjs
+      - name: Verify Image Review JavaScript and staged dropdown rules
+        run: |
+          node - <<'JS'
+          const fs=require('fs'), vm=require('vm'), assert=require('node:assert/strict');
+          const page=fs.readFileSync('Docs/image-review/index.html','utf8');
+          const inline=[...page.matchAll(/<script(?:\\s[^>]*)?>([\\s\\S]*?)<\\/script>/g)].map(m=>m[1]).filter(Boolean);
+          assert.equal(inline.length,1);
+          new vm.Script(inline[0]);
+          assert.match(page,/async function stagedReviewSetCounts\\(\\)/);
+          assert.match(page,/cv_admin_pokewallet_catalog!inner\\(set_id\\)/);
+          assert.match(page,/stagedCounts\\.get\\(String\\(s\\.set_id\\)\\)/);
+          assert.match(page,/stagedR2/);
+          assert.doesNotMatch(page,/fullyStagedPokewalletSet/);
+          console.log('Staged R2 dropdown JavaScript and rules verified');
+          JS
       - name: Validate staged candidate PostgREST set relationship
         run: |
           python - <<'PY'
