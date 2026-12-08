@@ -1,0 +1,22 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const page=fs.readFileSync(require('node:path').join(__dirname,'../image-review/index.html'),'utf8');
+const script=page.match(/<script>\s*([\s\S]*?)<\/script>/)?.[1];
+test('review JavaScript parses and all staged sources share one eligibility check',()=>{
+ assert.ok(script);
+ assert.doesNotThrow(()=>new vm.Script(script));
+ const start=script.indexOf('function eligibleStagedCard(');
+ const end=script.indexOf('function detail(card,review)',start);
+ const eligibility=script.slice(start,end);
+ assert.ok(start>=0&&end>start);
+ assert.match(eligibility,/review\?\.review_status!=="pending_review"/);
+ assert.match(eligibility,/review\.candidate_path/);
+ assert.match(eligibility,/candidateUrl\(path\)/);
+ assert.match(eligibility,/claimedByDifferentSet\(path,card\.set_id,card\.card_number\)/);
+ assert.doesNotMatch(eligibility,/pokewallet|Kaggle|R2 English pilot|review\.notes/i);
+ assert.match(script,/const staged=eligibleStagedCard\(card,review\)/);
+ assert.match(script,/if\(!eligibleStagedCard\(card,review\)\)/);
+ assert.match(script,/img\?\.complete&&img\.naturalWidth>0/);
+});
