@@ -586,6 +586,7 @@ async function approveBulkSelected(){
  if(bulkBusy||!bulkSelected.size)return;
  const eligible=readyBulkEntries();
  const selected=eligible.filter(card=>bulkSelected.has(card.provider_id));
+ const pageCardCount=records.length;
  if(selected.length!==bulkSelected.size){
   $("bulk-progress").textContent="Some selected images are not loaded or no longer eligible. Review those cards before retrying.";
   return;
@@ -624,7 +625,7 @@ async function approveBulkSelected(){
    records=records.filter(card=>card.image_status!=="matched");
    if(!records.length)$("cards").append(element("p","muted","No more cards on this page. Select Next or Refresh to continue."));
   }
-  const completedEntirePage=approved===selected.length&&selected.length===records.length&&failures.length===0;
+  const completedEntirePage=approved===selected.length&&selected.length===pageCardCount&&failures.length===0;
   if(approved)await loadClaims().catch(()=>{});
   if(completedEntirePage&&$("filter").value==="uploaded"){
    // The pending list shrinks after each approval. Returning to its first
