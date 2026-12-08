@@ -63,7 +63,7 @@ button.secondary{background:#2f4a63;color:#f1f7fc}button:disabled{opacity:.5;cur
 }
 </style></head>
 <body><header><a href="/"><img src="/assets/cardvector-twin-arrow.svg" alt="CardVector"></a><a href="/status/">Development Dashboard</a></header>
-<main><div class="eyebrow">CARDVECTOR · ADMINISTRATION</div><h1>Image Review</h1><p class="note" id="build-version">Review build 184 · automatic next image batch</p>
+<main><div class="eyebrow">CARDVECTOR · ADMINISTRATION</div><h1>Image Review</h1><p class="note" id="build-version">Review build 185 · automatic next image batch</p>
 <p class="muted">Sets with staged Cloudflare R2 image candidates appear here, even if only part of the set is ready. Preview artwork and confirm the card printing before approval.</p>
 <section id="access" class="panel"><h2>Administrator sign-in</h2><p id="access-message" role="status">Checking administrator session…</p>
 <form id="admin-login" hidden><label for="admin-email">Email</label><input id="admin-email" type="email" required autocomplete="username" value="jhill2487@gmail.com">
@@ -72,6 +72,7 @@ button.secondary{background:#2f4a63;color:#f1f7fc}button:disabled{opacity:.5;cur
 <div id="private"><section class="panel">
 <div class="toolbar"><div class="control"><label for="set">Ready for image review</label><select id="set"><option value="">Loading sets…</option></select></div>
 <div class="control"><label for="filter">Review status</label><select id="filter"><option value="uploaded">Uploaded R2 candidates</option><option value="pending">Pending images</option><option value="missing">Missing images</option><option value="needs_review">Ambiguous images</option><option value="matched">Existing exact matches</option><option value="resolved">Reviewed decisions</option><option value="all">All imported cards</option></select></div>
+<div class="control" style="flex:0 1 140px"><label for="page-size">Cards per page</label><select id="page-size"><option value="30">30</option><option value="60" selected>60</option><option value="100">100</option></select></div>
 <button id="refresh" type="button" class="secondary">Refresh</button></div>
 <div id="folder-setup" class="panel" hidden style="display:none!important"><label for="r2-folder">R2 set folder for first review</label><select id="r2-folder"><option value="">Select a folder…</option></select><p class="note" id="folder-help">The correct set folder must be verified before approving its first card. Selecting a folder here does not save or approve anything.</p></div>
 <details class="set-tools" hidden style="display:none!important"><summary>Retired CSV matching tools</summary><div class="actions"><button id="csv-test" type="button" class="secondary">Test R2 CSV artwork mapping</button><p id="csv-test-result" class="note" role="status" aria-live="polite" style="flex-basis:100%;border:1px solid #52667b;border-radius:9px;padding:12px;margin:4px 0 0" hidden>CSV test status will appear here.</p><button id="match-set" type="button" class="secondary">First pass: match base artwork</button><button id="match-shared" type="button" class="secondary">Share base artwork with other finishes</button></div><p id="match-progress" class="note" role="status" aria-live="polite">Ready for artwork matching.</p><details id="match-exceptions" hidden><summary id="match-exceptions-summary">Review exceptions</summary><ol id="match-exceptions-list"></ol></details><p class="note" id="match-set-note">First pass matches base artwork per unique set and card number, leaving Poké Ball, Master Ball and other pattern records pending. Share representative base artwork with ordinary and Poké Ball/Master Ball finishes while preserving distinct printing identities; visible foil patterns remain unverified. Staff and special stamped printings require their own images. Public search is unchanged.</p>
@@ -295,7 +296,7 @@ function candidatesFor(card){
  if(requiresDistinctImage(card)||requiredPatternToken(card))return indexed;
  return indexed.length?indexed:(mapping.provisional?provisionalR2Candidates(card,mapping):seriesCandidatesFor(card,mapping));
 }
-const PAGE=30;
+let PAGE=60;
 // Sort collector numbers numerically, including promo numbers and suffixes.
 const numericCardOrder=(a,b)=>{
  const parse=c=>{const value=String(c.card_number||'').trim();const match=value.match(/^([A-Za-z]*)(\d+)(.*)$/);return match?{prefix:match[1].toUpperCase(),num:Number(match[2]),tail:match[3]}:{prefix:value.toUpperCase(),num:Infinity,tail:''};};
@@ -1161,6 +1162,7 @@ async function init(){
  $("set").addEventListener("change",()=>{page=0;configureFolder($("set").value);refresh()});
  $("r2-folder").addEventListener("change",()=>{const folder=$("r2-folder").value,setId=String($("set").value);if(folder&&!folderAllowedForSet(setId,folder)){$("r2-folder").value="";temporaryFolder=null;notice("This folder does not match the selected promo/energy set. Use a verified set-specific folder.",true);}else{temporaryFolder=folder?{setId,folder}:null;}page=0;refresh();});
  $("filter").addEventListener("change",()=>{page=0;refresh()});
+ $("page-size").addEventListener("change",()=>{PAGE=Number($("page-size").value)||60;page=0;refresh()});
  $("refresh").addEventListener("click",()=>reloadReviewSets().catch(error=>notice("Unable to refresh set list: "+error.message,true)));
  $("bulk-select").addEventListener("click",()=>{for(const card of readyBulkEntries())bulkSelected.add(card.provider_id);for(const input of $("cards").querySelectorAll(".bulk-check"))input.checked=bulkSelected.has(input.closest(".review-card")?.dataset.providerId);updateBulkControls();});
  $("bulk-clear").addEventListener("click",()=>{bulkSelected.clear();for(const input of $("cards").querySelectorAll(".bulk-check"))input.checked=false;updateBulkControls();});
