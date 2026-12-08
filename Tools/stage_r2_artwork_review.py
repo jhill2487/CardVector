@@ -60,8 +60,8 @@ def main():
     pilot_proposals=[p for p in proposals if p[1]==PILOT_SET]
     if len(pilot_proposals)!=279:
         raise RuntimeError("Pilot mapping incomplete or ambiguous: "+str(len(pilot_proposals)))
-    if any(c["provider_id"] in previous for c in pilot):
-        raise RuntimeError("Pilot has existing review decisions; no overwrite")
+    # Reruns must be idempotent: an existing pending candidate is okay only
+    # when its identity/path exactly matches the freshly audited R2 object.
     if any(c.get("image_path") or c.get("image_status")=="matched" for c in pilot):
         raise RuntimeError("Pilot already has approved artwork")
     candidates=[]
@@ -80,6 +80,9 @@ def main():
             raise RuntimeError("Collector number mismatch")
         if path_claims[rel_path]!=1 or rel_path in approved_paths:
             raise RuntimeError("Candidate image already claimed or reused")
+        old=previous.get(pid)
+        if old and (old["review_status"]!="pending_review" or old.get("candidate_path")!=rel_path):
+            raise RuntimeError("Existing review decision differs, refused overwrite")
         if kind!="high-confidence-base-art" or method!="unique-set-folder":
             raise RuntimeError("Unexpected confidence class")
         candidates.append({
@@ -91,17 +94,16 @@ def main():
         })
     if len(candidates)!=279 or len({c["provider_id"] for c in candidates})!=279:
         raise RuntimeError("Incomplete or duplicate staging candidates")
-    for offset in range(0,len(candidates),75):
-        group=candidates[offset:offset+75]
+    new=[c for c in candidates if c["provider_id"] not in previous]
+    for offset in range(0,len(new),75):
+        group=new[offset:offset+75]
         headers={**store.headers,"Prefer":"resolution=ignore-duplicates,return=minimal"}
         api_json(SUPABASE_URL+"cv_admin_image_reviews?on_conflict=provider_id",
                  method="POST",body=group,headers=headers)
-    q=urllib.parse.urlencode({
-        "select":"provider_id,candidate_path,review_status",
-        "provider_id":"in.("+",".join(c["provider_id"] for c in candidates)+")",
-        "limit":"500"})
-    verified=api_json(SUPABASE_URL+"cv_admin_image_reviews?"+q,headers=store.headers)
+    # Verify through paginated reads; a 279-ID URI exceeds provider query limits.
+    refreshed=existing_reviews(store)
     expected={c["provider_id"]:c["candidate_path"] for c in candidates}
+    verified=[refreshed[pid] for pid in expected if pid in refreshed]
     if len(verified)!=279 or any(
             c["review_status"]!="pending_review" or
             expected.get(c["provider_id"])!=c["candidate_path"] for c in verified):
@@ -110,7 +112,8 @@ def main():
         "status":"pilot_staged_and_verified",
         "set_id":PILOT_SET,
         "set_name":"SV02: Paldea Evolved",
-        "review_queue_added":len(verified),
+        "review_queue_total":len(verified),
+        "review_queue_new":len(new),
         "existing_approvals_modified":0,
         "catalog_records_modified":0,
         "pokewallet_requests":0,
