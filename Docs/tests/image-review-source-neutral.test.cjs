@@ -12,7 +12,7 @@ test('review JavaScript parses and all staged sources share one eligibility chec
  const eligibility=script.slice(start,end);
  assert.ok(start>=0&&end>start);
  assert.match(eligibility,/review\?\.review_status!=="pending_review"/);
- assert.match(eligibility,/review\.candidate_path/);
+ assert.match(eligibility,/review\?\.candidate_path/);
  assert.match(eligibility,/candidateUrl\(path\)/);
  assert.match(eligibility,/claimedByDifferentSet\(path,card\.set_id,card\.card_number\)/);
  assert.doesNotMatch(eligibility,/pokewallet|Kaggle|R2 English pilot|review\.notes/i);
