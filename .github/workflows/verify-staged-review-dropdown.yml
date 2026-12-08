@@ -1,0 +1,37 @@
+name: Verify staged R2 Image Review dropdown
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/verify-staged-review-dropdown.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify Image Review JavaScript syntax
+        run: node --test Docs/tests/image-review.test.cjs
+      - name: Validate staged candidate PostgREST set relationship
+        run: |
+          python - <<'PY'
+          import json, os, urllib.parse, urllib.request
+          secret=os.environ['SUPABASE_SERVICE_ROLE_KEY']
+          url='https://iqdpfgpkagjxzedfxrvn.supabase.co/rest/v1/cv_admin_image_reviews?'+urllib.parse.urlencode({
+            'select':'provider_id,cv_admin_pokewallet_catalog!inner(set_id)',
+            'review_status':'eq.pending_review',
+            'candidate_path':'not.is.null',
+            'limit':'3'
+          })
+          req=urllib.request.Request(url,headers={'apikey':secret,'Authorization':'Bearer '+secret})
+          with urllib.request.urlopen(req,timeout=25) as res:
+            rows=json.loads(res.read())
+          assert len(rows)==3 and all(r.get('cv_admin_pokewallet_catalog',{}).get('set_id') for r in rows)
+          print(json.dumps({'status':'verified','linked_pending_rows':len(rows),
+                            'example_set_ids':sorted(set(r['cv_admin_pokewallet_catalog']['set_id'] for r in rows))}))
+          PY
