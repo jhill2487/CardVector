@@ -20,7 +20,8 @@ jobs:
           node - <<'JS'
           const fs=require('fs'), vm=require('vm'), assert=require('node:assert/strict');
           const page=fs.readFileSync('Docs/image-review/index.html','utf8');
-          const js=page.slice(page.indexOf('const approvedEmail='),page.lastIndexOf('</script>'));
+          const start=page.lastIndexOf('<script>',page.indexOf('const approvedEmail='))+8;
+          const js=page.slice(start,page.indexOf('</script>',start));
           assert.ok(js.length>10000);
           new vm.Script(js);
           assert.ok(page.includes('async function stagedReviewSetCounts()'));
