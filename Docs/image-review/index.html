@@ -63,7 +63,7 @@ button.secondary{background:#2f4a63;color:#f1f7fc}button:disabled{opacity:.5;cur
 }
 </style></head>
 <body><header><a href="/"><img src="/assets/cardvector-twin-arrow.svg" alt="CardVector"></a><a href="/status/">Development Dashboard</a></header>
-<main><div class="eyebrow">CARDVECTOR · ADMINISTRATION</div><h1>Image Review</h1><p class="note" id="build-version">Review build 180 · R2 bulk review enabled</p>
+<main><div class="eyebrow">CARDVECTOR · ADMINISTRATION</div><h1>Image Review</h1><p class="note" id="build-version">Review build 181 · automatic next review batch</p>
 <p class="muted">Sets with staged Cloudflare R2 image candidates appear here, even if only part of the set is ready. Preview artwork and confirm the card printing before approval.</p>
 <section id="access" class="panel"><h2>Administrator sign-in</h2><p id="access-message" role="status">Checking administrator session…</p>
 <form id="admin-login" hidden><label for="admin-email">Email</label><input id="admin-email" type="email" required autocomplete="username" value="jhill2487@gmail.com">
@@ -496,7 +496,7 @@ function detail(card,review){
    if(leaveQueue){
     records=records.filter(item=>item.provider_id!==card.provider_id);
     box.remove();
-    if(!records.length) $("cards").append(element("p","muted","No more cards on this page. Select Next or Refresh to continue."));
+    if(!records.length) $("cards").append(element("p","muted","No more cards on this page."));
     const current=sets.find(item=>item.set_id===$("set").value);
     $("counts").textContent=records.length+" cards remaining on this page · "+(current?.imported_cards||"")+" imported records in this English set.";
    }else{
@@ -624,8 +624,21 @@ async function approveBulkSelected(){
    records=records.filter(card=>card.image_status!=="matched");
    if(!records.length)$("cards").append(element("p","muted","No more cards on this page. Select Next or Refresh to continue."));
   }
-  $("bulk-progress").textContent=approved+" approved"+(failures.length?"; "+failures.length+" need attention: "+failures.slice(0,3).join(", "):".");
+  const completedEntirePage=approved===selected.length&&selected.length===records.length&&failures.length===0;
   if(approved)await loadClaims().catch(()=>{});
+  if(completedEntirePage&&$("filter").value==="uploaded"){
+   // The pending list shrinks after each approval. Returning to its first
+   // page prevents pagination offsets from skipping remaining images.
+   page=0;
+   await refresh();
+   $("bulk-progress").textContent=approved+" approved. "+(records.length?
+    "Next "+records.length+" images loaded for review.":
+    "No more staged images remain in this set.");
+  }else{
+   $("bulk-progress").textContent=approved+" approved"+(failures.length?
+    "; "+failures.length+" need attention: "+failures.slice(0,3).join(", "):
+    ". Select remaining cards to continue.");
+  }
  }catch(error){$("bulk-progress").textContent="Bulk approval stopped: "+error.message;}
  finally{bulkBusy=false;updateBulkControls();}
 }
