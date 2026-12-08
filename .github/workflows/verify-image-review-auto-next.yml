@@ -5,6 +5,7 @@ on:
     paths:
       - 'Docs/image-review/index.html'
       - 'Docs/tests/image-review-auto-next.test.cjs'
+      - 'Docs/tests/image-review-source-neutral.test.cjs'
       - '.github/workflows/verify-image-review-auto-next.yml'
   workflow_dispatch:
 permissions:
@@ -15,4 +16,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Test automatic next-batch review behavior
-        run: node --test Docs/tests/image-review-auto-next.test.cjs
+        run: node --test Docs/tests/image-review-auto-next.test.cjs Docs/tests/image-review-source-neutral.test.cjs
