@@ -71,7 +71,11 @@ test("mobile admin can enlarge candidate and approved artwork",()=>{
 test("pending catalog entries can be reviewed and set menu distinguishes pending from missing",()=>{
  assert.match(page,/<option value="pending">Pending images<\/option>/);
  assert.match(page,/\["pending","missing","needs_review","matched"\]\.includes\(filter\)/);
- assert.match(page,/s\.imported_cards-s\.matched_cards-s\.unmatched_cards-s\.review_cards/);
+ assert.match(page,/async function stagedReviewSetCounts\(\)/);
+ assert.match(page,/cv_admin_pokewallet_catalog!inner\(set_id\)/);
+ assert.match(page,/s\.staged_count\+" R2 images to review"/);
+ assert.match(page,/stagedR2/);
+ assert.doesNotMatch(page,/fullyStagedPokewalletSet/);
 });
 test("unmapped sets require a selected indexed R2 folder for first approval",()=>{
  assert.match(page,/id="r2-folder"/);
