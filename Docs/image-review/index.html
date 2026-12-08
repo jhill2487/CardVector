@@ -63,7 +63,7 @@ button.secondary{background:#2f4a63;color:#f1f7fc}button:disabled{opacity:.5;cur
 }
 </style></head>
 <body><header><a href="/"><img src="/assets/cardvector-twin-arrow.svg" alt="CardVector"></a><a href="/status/">Development Dashboard</a></header>
-<main><div class="eyebrow">CARDVECTOR · ADMINISTRATION</div><h1>Image Review</h1><p class="note" id="build-version">Review build 178 · approved R2 matches preserved</p>
+<main><div class="eyebrow">CARDVECTOR · ADMINISTRATION</div><h1>Image Review</h1><p class="note" id="build-version">Review build 179 · staged R2 sets visible</p>
 <p class="muted">Only sets with every PokéWallet card image staged are shown. Review images and approve or skip; incomplete imports remain hidden.</p>
 <section id="access" class="panel"><h2>Administrator sign-in</h2><p id="access-message" role="status">Checking administrator session…</p>
 <form id="admin-login" hidden><label for="admin-email">Email</label><input id="admin-email" type="email" required autocomplete="username" value="jhill2487@gmail.com">
@@ -446,8 +446,11 @@ function detail(card,review){
    if(value==="approved"&&(!url||selectedPath!==path||!previewLoaded)){cardMessage("Approval blocked: image not yet previewed successfully. Click Preview image first and verify the artwork.",true);return;}
    if(value==="approved"&&claimedByDifferentSet(path,card.set_id,card.card_number)){cardMessage("Approval blocked: image belongs to another set or collector number.",true);return;}
    const savedUploaded=exactPokewalletUpload(card,review,path);
-   if(value==="approved"&&!savedUploaded&&!found.some(x=>x.r.path.replace(/^archive\//,"")===path)){cardMessage("Approval blocked: candidate is not registered for this exact printing.",true);return;}
-   if(value==="approved"&&!savedUploaded&&!verifiedFolderFor(card.set_id)&&!folderAllowedForSet(card.set_id,temporaryFolder?.folder)){cardMessage("Approval blocked: select the correct set-specific R2 folder.",true);return;}
+   const stagedR2=review?.review_status==="pending_review"&&review.candidate_path===path&&
+    /^(?:Existing R2 image;|R2 English pilot;)/.test(String(review.notes||""))&&
+    /^(?:Pokemon TCG\/Pokemon TCG\/|[a-z0-9-]+\/[a-z0-9-]+\/)/i.test(path);
+   if(value==="approved"&&!savedUploaded&&!stagedR2&&!found.some(x=>x.r.path.replace(/^archive\//,"")===path)){cardMessage("Approval blocked: candidate is not registered for this exact printing.",true);return;}
+   if(value==="approved"&&!savedUploaded&&!stagedR2&&!verifiedFolderFor(card.set_id)&&!folderAllowedForSet(card.set_id,temporaryFolder?.folder)){cardMessage("Approval blocked: select the correct set-specific R2 folder.",true);return;}
    if(value==="approved"&&!window.confirm("Save this approved image to the private catalog? Public search will not change."))return;
    cardMessage("Saving review decision…");
    for(const child of actions.querySelectorAll("button"))child.disabled=true;
@@ -991,35 +994,23 @@ async function matchApprovedSet(){
 // A set is ready only when EVERY catalog card has a real PokéWallet image
 // staged in R2 and linked to its exact provider ID. Card import alone,
 // archive folder guesses and empty/missing review rows do not qualify.
-function fullyStagedPokewalletSet(s,stagedCounts){
- const imported=Number(s.imported_cards)||0;
- return imported>0&&(stagedCounts.get(String(s.set_id))||0)===imported;
-}
-async function pokewalletStagedCounts(){
- const staged=[];
- // Previously approved exact matches count regardless of source; only
- // pending PokéWallet uploads count as newly staged images.
- for(let offset=0;offset<20000;offset+=1000){
+// Read staged candidates and their set identity directly through the catalog FK.
+// Requiring every printing to have a PokéWallet upload hid the existing R2 library.
+async function stagedReviewSetCounts(){
+ const bySet=new Map();
+ for(let offset=0;offset<30000;offset+=1000){
   const {data,error}=await db.from("cv_admin_image_reviews")
-   .select("provider_id,candidate_path,review_status")
-   .in("review_status",["approved","pending_review"])
+   .select("provider_id,cv_admin_pokewallet_catalog!inner(set_id)")
+   .eq("review_status","pending_review")
    .not("candidate_path","is",null)
    .order("provider_id",{ascending:true}).range(offset,offset+999);
-  if(error)throw error;
-  staged.push(...(data||[]));
+  if(error)throw Error("Unable to load R2 review sets: "+error.message);
+  for(const row of data||[]){
+   const identity=row.cv_admin_pokewallet_catalog;
+   const setId=String(Array.isArray(identity)?identity[0]?.set_id:identity?.set_id||"");
+   if(setId&&setId!=="undefined")bySet.set(setId,(bySet.get(setId)||0)+1);
+  }
   if(!data||data.length<1000)break;
- }
- const valid=staged.filter(r=>{
-  const path=String(r.candidate_path||"");
-  return /\.(?:jpg|jpeg|png|webp)$/i.test(path)&&
-   (r.review_status==="approved"||
-    (r.review_status==="pending_review"&&/^pokewallet\/[a-z0-9-]+\//i.test(path)));
- });
- const linked=await lookupByProviderIds("cv_admin_pokewallet_catalog","provider_id,set_id",valid.map(r=>r.provider_id));
- const bySet=new Map();
- for(const card of linked){
-  const key=String(card.set_id);
-  bySet.set(key,(bySet.get(key)||0)+1);
  }
  return bySet;
 }
@@ -1034,18 +1025,28 @@ function hasUnresolvedImages(s){
 }
 async function getSets(){
  const select=$("set"),previous=select.value;
- const {data,error}=await db.from("cv_admin_set_coverage").select("set_id,set_name,imported_cards,unmatched_cards,matched_cards,review_cards,coverage_status").order("unmatched_cards",{ascending:false}).limit(1000);
+ const {data,error}=await db.from("cv_admin_set_coverage")
+  .select("set_id,set_name,imported_cards,unmatched_cards,matched_cards,review_cards,coverage_status")
+  .order("set_name",{ascending:true}).limit(1000);
  if(error)throw error;
- const stagedCounts=await pokewalletStagedCounts();
- sets=(data||[]).filter(s=>fullyStagedPokewalletSet(s,stagedCounts)&&hasUnresolvedImages(s));
+ const stagedCounts=await stagedReviewSetCounts();
+ // Only show a set when there is an actual pending, reviewable R2 candidate.
+ // Partially staged sets must remain accessible; never require full coverage.
+ sets=(data||[]).filter(s=>(stagedCounts.get(String(s.set_id))||0)>0)
+  .map(s=>({...s,staged_count:stagedCounts.get(String(s.set_id))||0}))
+  .sort((a,b)=>b.staged_count-a.staged_count||a.set_name.localeCompare(b.set_name));
  select.replaceChildren();
  for(const s of sets){
-  const o=document.createElement("option");o.value=s.set_id;
-  o.textContent=s.set_name+" ("+s.matched_cards+" matched, "+s.unmatched_cards+" missing, "+Math.max(0,s.imported_cards-s.matched_cards-s.unmatched_cards-s.review_cards)+" pending)";
-  select.append(o);
+  const option=document.createElement("option");
+  option.value=String(s.set_id);
+  option.textContent=s.set_name+" ("+s.staged_count+" R2 images to review)";
+  select.append(option);
  }
- if(!sets.length){const o=document.createElement("option");o.textContent="No fully staged sets awaiting review";o.value="";select.append(o);}
- else if(sets.some(s=>String(s.set_id)===previous))select.value=previous;
+ if(!sets.length){
+  const option=document.createElement("option");
+  option.value="";option.textContent="No staged R2 images awaiting review";
+  select.append(option);
+ }else if(sets.some(s=>String(s.set_id)===previous))select.value=previous;
 }
 async function reloadReviewSets(){
  const previous=$("set").value;
@@ -1057,10 +1058,10 @@ async function reloadReviewSets(){
 async function refresh(){
  const setId=$("set").value,filter=$("filter").value;
  records=[];hasMore=false;decisions.clear();externalCandidates.clear();
- if(!setId){$("set-note").textContent="";$("counts").textContent="No complete PokéWallet image imports awaiting review.";render();return;}
+ if(!setId){$("set-note").textContent="";$("counts").textContent="No staged R2 image candidates awaiting review.";render();return;}
  const current=sets.find(s=>s.set_id===setId);
  const verified=verifiedFolderFor(setId);
- $("set-note").textContent="PokéWallet image review · import missing artwork first, then verify each exact card printing. Existing approvals are preserved.";
+ $("set-note").textContent="R2 image review · confirm the correct card artwork and printing before approving. Existing approvals are preserved.";
  $("counts").textContent="Loading cards…";
  // Fetch before paginating: ordering text card_number in SQL places 10
  // before 2 and breaks correct order across page boundaries.
