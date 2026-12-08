@@ -1,0 +1,18 @@
+name: Verify automatic next image review batch
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Docs/image-review/index.html'
+      - 'Docs/tests/image-review-auto-next.test.cjs'
+      - '.github/workflows/verify-image-review-auto-next.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test automatic next-batch review behavior
+        run: node --test Docs/tests/image-review-auto-next.test.cjs
