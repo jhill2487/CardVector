@@ -25,7 +25,7 @@ jobs:
           assert.ok(js.length>10000);
           new vm.Script(js);
           assert.ok(page.includes('async function stagedReviewSetCounts()'));
-          assert.ok(page.includes('cv_admin_pokewallet_catalog!inner(set_id)'));
+          assert.ok(page.includes('cv_admin_pokewallet_catalog!inner(set_id,image_status)'));
           assert.ok(page.includes('stagedCounts.get(String(s.set_id))'));
           assert.ok(page.includes('stagedR2'));
           assert.ok(!page.includes('fullyStagedPokewalletSet'));
@@ -37,9 +37,10 @@ jobs:
           import json, os, urllib.parse, urllib.request
           secret=os.environ['SUPABASE_SERVICE_ROLE_KEY']
           url='https://iqdpfgpkagjxzedfxrvn.supabase.co/rest/v1/cv_admin_image_reviews?'+urllib.parse.urlencode({
-            'select':'provider_id,cv_admin_pokewallet_catalog!inner(set_id)',
+            'select':'provider_id,cv_admin_pokewallet_catalog!inner(set_id,image_status)',
             'review_status':'eq.pending_review',
             'candidate_path':'not.is.null',
+            'cv_admin_pokewallet_catalog.image_status':'neq.matched',
             'limit':'3'
           })
           req=urllib.request.Request(url,headers={'apikey':secret,'Authorization':'Bearer '+secret})

@@ -9,6 +9,10 @@ header{padding:16px max(18px,calc((100% - 1100px)/2));display:flex;align-items:c
 header img{max-width:180px;width:50vw}a{color:#ffb86c}
 main{max-width:1100px;margin:24px auto;padding:0 18px 90px}h1{font-size:clamp(1.7rem,4vw,2.3rem);margin:6px 0}h2{font-size:1.12rem;margin:4px 0 16px}
 .eyebrow{font-size:.8rem;letter-spacing:.12em;color:#ff993c;font-weight:750}.muted,small{color:#b7c9d7}
+.set-scope{display:flex;align-items:center;gap:8px;margin:12px 0}.set-scope input{width:auto;flex:none}
+.progress-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:8px;margin:12px 0}
+.progress-grid > div{border:1px solid #41576c;border-radius:9px;padding:8px 10px;background:#0e1d2d}
+.progress-grid strong{display:block;color:#f1f7fc;font-size:1.1rem}.progress-grid span{font-size:.83rem;color:#bed1df}
 .panel{background:#132438;border:1px solid #3a5066;border-radius:14px;padding:18px;margin:14px 0}.toolbar{display:flex;flex-wrap:wrap;gap:12px;align-items:end}
 .control{flex:1;min-width:160px}label{display:block;font-size:.88rem;color:#b7c9d7;margin-bottom:5px}
 input,select,textarea{font:inherit;color:#f3f8fc;background:#1b3047;border:1px solid #52667b;padding:10px 12px;border-radius:8px;width:100%}
@@ -63,17 +67,19 @@ button.secondary{background:#2f4a63;color:#f1f7fc}button:disabled{opacity:.5;cur
 }
 </style></head>
 <body><header><a href="/"><img src="/assets/cardvector-twin-arrow.svg" alt="CardVector"></a><a href="/status/">Development Dashboard</a></header>
-<main><div class="eyebrow">CARDVECTOR · ADMINISTRATION</div><h1>Image Review</h1><p class="note" id="build-version">Review build 185 · automatic next image batch</p>
-<p class="muted">Sets with staged Cloudflare R2 image candidates appear here, even if only part of the set is ready. Preview artwork and confirm the card printing before approval.</p>
+<main><div class="eyebrow">CARDVECTOR · ADMINISTRATION</div><h1>Image Review</h1><p class="note" id="build-version">Review build 186 · per-set image progress</p>
+<p class="muted">See what is ready to review and what still needs an image staged.</p>
 <section id="access" class="panel"><h2>Administrator sign-in</h2><p id="access-message" role="status">Checking administrator session…</p>
 <form id="admin-login" hidden><label for="admin-email">Email</label><input id="admin-email" type="email" required autocomplete="username" value="jhill2487@gmail.com">
 <label for="admin-password">Password</label><input id="admin-password" type="password" required autocomplete="current-password">
 <button type="submit" id="admin-submit">Sign in</button></form></section>
 <div id="private"><section class="panel">
-<div class="toolbar"><div class="control"><label for="set">Ready for image review</label><select id="set"><option value="">Loading sets…</option></select></div>
-<div class="control"><label for="filter">Review status</label><select id="filter"><option value="uploaded">Uploaded R2 candidates</option><option value="pending">Pending images</option><option value="missing">Missing images</option><option value="needs_review">Ambiguous images</option><option value="matched">Existing exact matches</option><option value="resolved">Reviewed decisions</option><option value="all">All imported cards</option></select></div>
+<div class="toolbar"><div class="control"><label for="set">English set</label><select id="set"><option value="">Loading sets…</option></select></div>
+<div class="control"><label for="filter">Review status</label><select id="filter"><option value="uploaded">Ready to review</option><option value="unstaged">No image staged</option><option value="pending">Pending images</option><option value="missing">Missing images</option><option value="needs_review">Ambiguous images</option><option value="matched">Existing exact matches</option><option value="resolved">Reviewed decisions</option><option value="all">All imported cards</option></select></div>
 <div class="control" style="flex:0 1 140px"><label for="page-size">Cards per page</label><select id="page-size"><option value="30">30</option><option value="60" selected>60</option><option value="100">100</option></select></div>
 <button id="refresh" type="button" class="secondary">Refresh</button></div>
+<label class="set-scope"><input id="all-sets" type="checkbox"> Show all imported English sets</label>
+<div id="set-progress" aria-live="polite"></div>
 <div id="folder-setup" class="panel" hidden style="display:none!important"><label for="r2-folder">R2 set folder for first review</label><select id="r2-folder"><option value="">Select a folder…</option></select><p class="note" id="folder-help">The correct set folder must be verified before approving its first card. Selecting a folder here does not save or approve anything.</p></div>
 <details class="set-tools" hidden style="display:none!important"><summary>Retired CSV matching tools</summary><div class="actions"><button id="csv-test" type="button" class="secondary">Test R2 CSV artwork mapping</button><p id="csv-test-result" class="note" role="status" aria-live="polite" style="flex-basis:100%;border:1px solid #52667b;border-radius:9px;padding:12px;margin:4px 0 0" hidden>CSV test status will appear here.</p><button id="match-set" type="button" class="secondary">First pass: match base artwork</button><button id="match-shared" type="button" class="secondary">Share base artwork with other finishes</button></div><p id="match-progress" class="note" role="status" aria-live="polite">Ready for artwork matching.</p><details id="match-exceptions" hidden><summary id="match-exceptions-summary">Review exceptions</summary><ol id="match-exceptions-list"></ol></details><p class="note" id="match-set-note">First pass matches base artwork per unique set and card number, leaving Poké Ball, Master Ball and other pattern records pending. Share representative base artwork with ordinary and Poké Ball/Master Ball finishes while preserving distinct printing identities; visible foil patterns remain unverified. Staff and special stamped printings require their own images. Public search is unchanged.</p>
 </details><p id="set-note" class="note"></p>
@@ -472,6 +478,7 @@ function detail(card,review){
    const {error}=await db.from("cv_admin_image_reviews").upsert(record,{onConflict:"provider_id"});
    for(const child of actions.querySelectorAll("button"))child.disabled=false;
    if(error){cardMessage("Unable to save review: "+error.message,true);return;}
+   const previousReview=decisions.get(card.provider_id);
    decisions.set(card.provider_id,record);
    if(value==="approved"){
     const {data:verified,error:verifyError}=await db.from("cv_admin_pokewallet_catalog")
@@ -481,11 +488,14 @@ function detail(card,review){
      status.textContent="approved · catalog not synced";
      return;
     }
+    updateSetProgress(card,previousReview,record,true);
     card.image_status="matched";
     card.image_path=path;
     showCardImage(visual,path,card.card_name+" "+card.card_number);
     cardMessage("Approved image saved and catalog match confirmed.");
     previewLoaded=true;
+   }else{
+    updateSetProgress(card,previousReview,record,card.image_status==="matched");
    }
    status.textContent=value==="approved"?"Approved":value.replace("_"," ");
    // Update only this card after the write is confirmed. Avoid re-fetching
@@ -503,8 +513,7 @@ function detail(card,review){
      notice(records.length?"Next "+records.length+" images loaded for review.":"No more pending images in this set.");
      return;
     }
-    const current=sets.find(item=>item.set_id===$("set").value);
-    $("counts").textContent=records.length+" cards remaining on this page · "+(current?.imported_cards||"")+" imported records in this English set.";
+    $("counts").textContent=records.length+" cards remaining on this page.";
    }else{
     box.replaceWith(detail(card,record));
    }
@@ -617,6 +626,7 @@ async function approveBulkSelected(){
     failures.push(card.card_name+" (catalog sync needs checking)");continue;
    }
    approved++;bulkSelected.delete(card.provider_id);
+   updateSetProgress(card,review,{...review,review_status:"approved"},true);
    card.image_status="matched";card.image_path=path;
    decisions.set(card.provider_id,{...review,review_status:"approved"});
    const node=[...$("cards").querySelectorAll(".review-card")].find(el=>el.dataset.providerId===card.provider_id);
@@ -1025,18 +1035,50 @@ async function matchApprovedSet(){
  }catch(error){progress("First pass error: "+error.message);notice("Bulk artwork matching failed: "+error.message,true);}
  finally{button.disabled=false;button.textContent=originalLabel;}
 }
-// A set is ready only when EVERY catalog card has a real PokéWallet image
-// staged in R2 and linked to its exact provider ID. Card import alone,
-// archive folder guesses and empty/missing review rows do not qualify.
-// Read staged candidates and their set identity directly through the catalog FK.
-// Requiring every printing to have a PokéWallet upload hid the existing R2 library.
+function stagedReview(review){
+ return review?.review_status==="pending_review"&&Boolean(review.candidate_path);
+}
+function setProgress(set){
+ const total=Number(set.imported_cards)||0;
+ const matched=Math.min(total,Math.max(0,Number(set.matched_cards)||0));
+ const remaining=total-matched;
+ const ready=Math.min(remaining,Math.max(0,Number(set.staged_count)||0));
+ return {total,matched,remaining,ready,unstaged:remaining-ready};
+}
+function renderSetProgress(){
+ const target=$("set-progress"),set=sets.find(s=>String(s.set_id)===$("set").value);
+ target.replaceChildren();
+ if(!set)return;
+ const {matched,total,remaining,ready,unstaged}=setProgress(set);
+ target.append(element("p","summary",remaining===0?"All "+total+" imported cards have matched images.":remaining+" of "+total+" imported cards still need a matched image."));
+ const tiles=element("div","progress-grid");
+ for(const [count,label] of [[matched,"Matched"],[ready,"Ready to review"],[unstaged,"No image staged"]]){
+  const tile=element("div");tile.append(element("strong",null,String(count)),element("span",null,label));tiles.append(tile);
+ }
+ target.append(tiles);
+}
+function setOptionLabel(set){
+ const {ready,remaining}=setProgress(set);
+ return set.set_name+" ("+ready+" ready · "+remaining+" left)";
+}
+function updateSetProgress(card,before,after,willBeMatched){
+ const set=sets.find(s=>String(s.set_id)===String(card.set_id));
+ if(!set)return;
+ const wasMatched=card.image_status==="matched";
+ set.matched_cards=(Number(set.matched_cards)||0)+Number(willBeMatched)-Number(wasMatched);
+ set.staged_count=(Number(set.staged_count)||0)+Number(!willBeMatched&&stagedReview(after))-Number(!wasMatched&&stagedReview(before));
+ const option=Array.from($("set").options).find(o=>o.value===String(set.set_id));
+ if(option)option.textContent=setOptionLabel(set);
+ renderSetProgress();
+}
 async function stagedReviewSetCounts(){
  const bySet=new Map();
  for(let offset=0;offset<30000;offset+=1000){
   const {data,error}=await db.from("cv_admin_image_reviews")
-   .select("provider_id,cv_admin_pokewallet_catalog!inner(set_id)")
+   .select("provider_id,cv_admin_pokewallet_catalog!inner(set_id,image_status)")
    .eq("review_status","pending_review")
    .not("candidate_path","is",null)
+   .neq("cv_admin_pokewallet_catalog.image_status","matched")
    .order("provider_id",{ascending:true}).range(offset,offset+999);
   if(error)throw Error("Unable to load R2 review sets: "+error.message);
   for(const row of data||[]){
@@ -1048,39 +1090,31 @@ async function stagedReviewSetCounts(){
  }
  return bySet;
 }
-// Only show sets that have unresolved imported images. A matched set can
-// reappear automatically when new pending, missing or review-required cards arrive.
-function hasUnresolvedImages(s){
- const matched=Number(s.matched_cards)||0;
- const missing=Number(s.unmatched_cards)||0;
- const review=Number(s.review_cards)||0;
- const imported=Number(s.imported_cards)||0;
- return missing>0||review>0||Math.max(0,imported-matched-missing-review)>0;
+function renderSetOptions(previous=$("set").value,keepCurrent=true){
+ const select=$("set"),showAll=$("all-sets").checked;
+ const visible=sets.filter(s=>showAll||setProgress(s).ready>0||(keepCurrent&&String(s.set_id)===previous));
+ select.replaceChildren();
+ for(const s of visible){
+  const option=document.createElement("option");
+  option.value=String(s.set_id);option.textContent=setOptionLabel(s);select.append(option);
+ }
+ if(!visible.length){
+  const option=document.createElement("option");
+  option.value="";option.textContent=showAll?"No imported English sets":"No staged images awaiting review";select.append(option);
+ }else if(visible.some(s=>String(s.set_id)===previous))select.value=previous;
+ renderSetProgress();
 }
 async function getSets(){
- const select=$("set"),previous=select.value;
- const {data,error}=await db.from("cv_admin_set_coverage")
-  .select("set_id,set_name,imported_cards,unmatched_cards,matched_cards,review_cards,coverage_status")
-  .order("set_name",{ascending:true}).limit(1000);
+ const [{data,error},stagedCounts]=await Promise.all([
+  db.from("cv_admin_set_coverage")
+   .select("set_id,set_name,imported_cards,unmatched_cards,matched_cards,review_cards,coverage_status")
+   .order("set_name",{ascending:true}).limit(1000),
+  stagedReviewSetCounts()
+ ]);
  if(error)throw error;
- const stagedCounts=await stagedReviewSetCounts();
- // Only show a set when there is an actual pending, reviewable R2 candidate.
- // Partially staged sets must remain accessible; never require full coverage.
- sets=(data||[]).filter(s=>(stagedCounts.get(String(s.set_id))||0)>0)
-  .map(s=>({...s,staged_count:stagedCounts.get(String(s.set_id))||0}))
-  .sort((a,b)=>b.staged_count-a.staged_count||a.set_name.localeCompare(b.set_name));
- select.replaceChildren();
- for(const s of sets){
-  const option=document.createElement("option");
-  option.value=String(s.set_id);
-  option.textContent=s.set_name+" ("+s.staged_count+" R2 images to review)";
-  select.append(option);
- }
- if(!sets.length){
-  const option=document.createElement("option");
-  option.value="";option.textContent="No staged R2 images awaiting review";
-  select.append(option);
- }else if(sets.some(s=>String(s.set_id)===previous))select.value=previous;
+ sets=(data||[]).map(s=>({...s,staged_count:stagedCounts.get(String(s.set_id))||0}))
+  .sort((a,b)=>setProgress(b).ready-setProgress(a).ready||a.set_name.localeCompare(b.set_name));
+ renderSetOptions();
 }
 async function reloadReviewSets(){
  const previous=$("set").value;
@@ -1092,9 +1126,8 @@ async function reloadReviewSets(){
 async function refresh(){
  const setId=$("set").value,filter=$("filter").value;
  records=[];hasMore=false;decisions.clear();externalCandidates.clear();
+ renderSetProgress();
  if(!setId){$("set-note").textContent="";$("counts").textContent="No staged R2 image candidates awaiting review.";render();return;}
- const current=sets.find(s=>s.set_id===setId);
- const verified=verifiedFolderFor(setId);
  $("set-note").textContent="R2 image review · confirm the correct card artwork and printing before approving. Existing approvals are preserved.";
  $("counts").textContent="Loading cards…";
  // Fetch before paginating: ordering text card_number in SQL places 10
@@ -1111,15 +1144,15 @@ async function refresh(){
   if(!data||data.length<1000)break;
  }
  let sorted=allCards;
- if(filter==="uploaded"){
+ if(filter==="uploaded"||filter==="unstaged"){
   // Review records remain tied to the exact provider ID. Resolve the set
   // first so large global review tables cannot displace this set's uploads.
   const reviewRows=await lookupByProviderIds("cv_admin_image_reviews","provider_id,review_status,candidate_path",allCards.map(c=>c.provider_id)).catch(error=>{
-   $("counts").textContent="Unable to load uploaded reviews: "+error.message;return null;
+   $("counts").textContent="Unable to load staged images: "+error.message;return null;
   });
   if(!reviewRows){render();return;}
-  const pending=new Set(reviewRows.filter(r=>r.review_status==="pending_review"&&r.candidate_path).map(r=>r.provider_id));
-  sorted=allCards.filter(c=>pending.has(c.provider_id));
+  const pending=new Set(reviewRows.filter(stagedReview).map(r=>r.provider_id));
+  sorted=allCards.filter(c=>c.image_status!=="matched"&&(pending.has(c.provider_id)===(filter==="uploaded")));
  }
  sorted.sort(numericCardOrder);
  if(page*PAGE>=sorted.length&&page>0)page=Math.max(0,Math.ceil(sorted.length/PAGE)-1);
@@ -1137,7 +1170,7 @@ async function refresh(){
    }
   }catch(error){$("counts").textContent="Unable to load review decisions: "+error.message;return;}
  }
- $("counts").textContent=records.length+" cards on this page · "+current.imported_cards+" imported records in this English set.";
+ $("counts").textContent=records.length+" of "+sorted.length+" cards in this view.";
  render();
 }
 async function authorized(){
@@ -1159,7 +1192,8 @@ async function init(){
   if(error){$("access-message").textContent="Sign-in failed: "+error.message;return;}
   $("admin-password").value="";await authorized();
  });
- $("set").addEventListener("change",()=>{page=0;configureFolder($("set").value);refresh()});
+ $("set").addEventListener("change",()=>{renderSetOptions();page=0;configureFolder($("set").value);refresh()});
+ $("all-sets").addEventListener("change",()=>{renderSetOptions($("set").value,false);page=0;configureFolder($("set").value);refresh()});
  $("r2-folder").addEventListener("change",()=>{const folder=$("r2-folder").value,setId=String($("set").value);if(folder&&!folderAllowedForSet(setId,folder)){$("r2-folder").value="";temporaryFolder=null;notice("This folder does not match the selected promo/energy set. Use a verified set-specific folder.",true);}else{temporaryFolder=folder?{setId,folder}:null;}page=0;refresh();});
  $("filter").addEventListener("change",()=>{page=0;refresh()});
  $("page-size").addEventListener("change",()=>{PAGE=Number($("page-size").value)||60;page=0;refresh()});
