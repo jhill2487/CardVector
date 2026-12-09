@@ -27,7 +27,7 @@ jobs:
           assert.ok(page.includes('async function stagedReviewSetCounts()'));
           assert.ok(page.includes('cv_admin_pokewallet_catalog!inner(set_id,image_status)'));
           assert.ok(page.includes('stagedCounts.get(String(s.set_id))'));
-          assert.ok(page.includes('stagedR2'));
+          assert.ok(page.includes('setProgress(s).ready>0'));
           assert.ok(!page.includes('fullyStagedPokewalletSet'));
           console.log('Staged R2 dropdown JavaScript and rules verified');
           JS
