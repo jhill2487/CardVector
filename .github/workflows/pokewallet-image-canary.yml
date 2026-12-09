@@ -1,0 +1,81 @@
+name: PokéWallet one-image R2 canary
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pokewallet-image-canary.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pokewallet-set-images
+  cancel-in-progress: false
+jobs:
+  stage-one:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      POKEWALLET_API_KEY: ${{ secrets.POKEWALLET_API_KEY }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+      CARDVECTOR_WAIT_HOURLY_RESET: '0'
+      PYTHONPATH: Tools
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install boto3==1.35.99
+      - name: Stage and verify one exact printing without approving it
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import import_pokewallet_set_images as imp
+          import pokewallet_api_budget as quota
+
+          imp.SET_ID = "2906"
+          imp.SET_SLUG = "fusion-strike"
+          pid = "pk_5ac954995e8c2c0abadf090100f5cd5529d733fa07c001336e7eeb56c58f26f5c95a5d247f188f2c91ede1c96f24"
+          headers = imp.db_headers()
+          cards = imp.rows(headers)
+          matching = [c for c in cards if c["provider_id"] == pid]
+          if len(matching) != 1 or matching[0]["card_number"] != "028/264":
+              raise SystemExit("The expected Fusion Strike printing is not unique")
+          card = matching[0]
+          review = imp.existing_reviews(headers, [card]).get(pid)
+          if card["image_status"] not in ("pending", "missing") or card.get("image_path") or (review and (review["review_status"] != "pending_review" or review.get("candidate_path"))):
+              raise SystemExit("Existing artwork or review protected; no request made")
+          if sum(c["provider_id"][:19] == pid[:19] for c in cards) != 1:
+              raise SystemExit("Storage prefix is not unique within this set")
+          client = imp.r2_client()
+          bucket = os.environ["R2_BUCKET"]
+          prefix = "archive/" + imp.path_for(card, "jpg").rsplit(".", 1)[0] + "."
+          if client.list_objects_v2(Bucket=bucket, Prefix=prefix, MaxKeys=1).get("KeyCount", 0):
+              raise SystemExit("A matching R2 object already exists; no request made")
+          def reserve():
+              result = quota.reserve(headers, "image_canary")
+              if not result["allowed"]:
+                  print("Image reservation denied:", result.get("reason", "unknown"))
+              return result["allowed"]
+
+          result = imp.run(limit=1, provider_id=pid, before_request=reserve, require_staff=False)
+          if result["attempted"] != 1 or result["counts"]["uploaded"] != 1:
+              raise SystemExit("One-image canary did not complete; see counts above")
+          review = imp.existing_reviews(headers, [card]).get(pid)
+          if not review or review["review_status"] != "pending_review" or not review["candidate_path"]:
+              raise SystemExit("No pending review could be verified")
+          key = "archive/" + review["candidate_path"]
+          if not key.startswith(prefix):
+              raise SystemExit("Review points to unexpected artwork")
+          obj = client.head_object(Bucket=bucket, Key=key)
+          if obj["ContentLength"] < 256 or not obj["ContentType"].startswith("image/") or obj.get("Metadata", {}).get("set-id") != imp.SET_ID:
+              raise SystemExit("R2 object metadata did not match")
+          latest = next(c for c in imp.rows(headers) if c["provider_id"] == pid)
+          if latest.get("image_path") or latest["image_status"] == "matched":
+              raise SystemExit("Existing catalog approval state changed")
+          print(json.dumps({"verified": True, "card": card["card_name"], "number": card["card_number"],
+                            "provider_id": pid, "r2_key": key, "review_status": review["review_status"],
+                            "bytes": obj["ContentLength"]}))
+          PY
