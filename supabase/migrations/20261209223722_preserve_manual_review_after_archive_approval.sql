@@ -1,0 +1,1 @@
+alter table public.cv_admin_image_reviews drop constraint archive_verification_has_evidence;
