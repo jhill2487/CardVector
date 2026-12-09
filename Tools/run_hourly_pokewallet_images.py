@@ -157,19 +157,38 @@ def eligible_sets(headers, r2_keys=()):
         partially_staged = sum(1 for c in group
             if (reviews.get(c["provider_id"]) or {}).get("review_status") == "pending_review"
             and str((reviews.get(c["provider_id"]) or {}).get("candidate_path") or "").startswith("pokewallet/"))
+        ready_for_review = sum(
+            bool(
+                (c["image_status"] == "matched" and c.get("image_path"))
+                or ((reviews.get(c["provider_id"]) or {}).get("review_status") == "pending_review"
+                    and (reviews.get(c["provider_id"]) or {}).get("candidate_path"))
+            )
+            for c in group
+        )
+        # An archive object with no linked review and a rejected image are
+        # not ready. Prioritize only sets this run can fully stage.
+        quick_finish = (
+            ready_for_review > 0
+            and 1 <= len(missing) <= 2
+            and len(group) - ready_for_review == len(missing)
+        )
         result.append({
+            "ready_or_matched": ready_for_review, "quick_finish": quick_finish,
             "set_id": set_id, "slug": slug_for(group[0]["set_name"]),
             "count": len(group), "missing": len(missing),
             "partially_staged": partially_staged,
             "covered_ids": covered_ids,
         })
-    # Continue any partially staged set first, then finish the smallest remaining
-    # whole set efficiently. Optional administrative priority changes ORDER only.
+    # First close one- and two-image gaps in sets that are otherwise ready,
+    # then resume partial imports and use the rest of the quota as before.
+    # Explicit administrative priority still overrides the default order.
     preferred = os.environ.get("CARDVECTOR_IMAGE_PRIORITY_SET", "")
     priority_ids={str(x["set_id"]) for x in
                   records("cv_admin_image_import_priority","set_id",headers)}
     result.sort(key=lambda s:(
         0 if s["set_id"] in priority_ids or (preferred and s["set_id"] == preferred) else 1,
+        0 if s["quick_finish"] else 1,
+        s["missing"] if s["quick_finish"] else 0,
         0 if s["partially_staged"] else 1,
         s["missing"], -s["count"], int(s["set_id"])))
     return result

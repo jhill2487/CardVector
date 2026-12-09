@@ -94,6 +94,47 @@ class HourlyImageTests(unittest.TestCase):
         self.assertEqual(sets[0]["set_id"],"23529")
         self.assertEqual(sets[0]["missing"],2)
 
+    def test_closes_one_or_two_image_gaps_before_larger_partial_imports(self):
+        cards = []
+        reviews = []
+        languages = []
+        archived_only = set()
+
+        def fixture(sid, statuses):
+            languages.append(dict(set_id=sid,language="eng",expected_card_count=len(statuses)))
+            for i,state in enumerate(statuses,1):
+                pid = "pk_" + f"{int(sid)*1000+i:064x}"
+                row = dict(card(i,sid),provider_id=pid,set_name="Set " + sid)
+                if state == "matched":
+                    row.update(image_status="matched",image_path=f"archive/source/{sid}/{i}.jpg")
+                if state in ("archive review","pokewallet review","rejected"):
+                    prefix = "pokewallet" if state == "pokewallet review" else "archive"
+                    reviews.append(dict(provider_id=pid,
+                        review_status="rejected" if state=="rejected" else "pending_review",
+                        candidate_path=f"{prefix}/{sid}/{i}.jpg"))
+                if state == "archive only":
+                    archived_only.add(pid)
+                cards.append(row)
+
+        fixture("101", ["pokewallet review","no image","no image","no image"])
+        fixture("102", ["archive review","matched","no image","no image"])
+        fixture("103", ["pokewallet review","archive only","no image"])
+        fixture("104", ["archive review","no image"])
+        fixture("105", ["archive review","rejected","no image"])
+        fixture("106", ["no image"])
+        tables = {"cv_admin_set_languages":languages,
+                  "cv_admin_pokewallet_catalog":cards,
+                  "cv_admin_image_reviews":reviews,
+                  "cv_admin_image_import_priority":[]}
+        with patch.dict(os.environ, {"CARDVECTOR_IMAGE_PRIORITY_SET":""}), \
+             patch.object(hourly,"records",side_effect=lambda table,*a,**kw: tables[table]), \
+             patch.object(hourly,"archive_coverage",return_value=archived_only):
+            sets = hourly.eligible_sets({},["test-key"])
+        self.assertEqual([s["set_id"] for s in sets[:2]],["104","102"])
+        self.assertEqual({s["set_id"] for s in sets if s["quick_finish"]},{"102","104"})
+        self.assertEqual(sets[1]["ready_or_matched"],2)
+        self.assertEqual(sets[1]["missing"],2)
+
     def test_hourly_runner_stops_at_provider_quota(self):
         secrets={name:"dummy" for name in
                  ("SUPABASE_SERVICE_ROLE_KEY","POKEWALLET_API_KEY",
