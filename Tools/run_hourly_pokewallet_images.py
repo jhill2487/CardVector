@@ -21,7 +21,7 @@ REST_PAGE = 1000
 
 def records(table, fields, headers, *, order="set_id"):
     output = []
-    for offset in range(0, 30000, REST_PAGE):
+    for offset in range(0, 100000, REST_PAGE):
         query = urllib.parse.urlencode({
             "select": fields, "order": order + ".asc",
             "limit": str(REST_PAGE), "offset": str(offset),
@@ -32,7 +32,7 @@ def records(table, fields, headers, *, order="set_id"):
         output.extend(chunk)
         if len(chunk) < REST_PAGE:
             return output
-    raise RuntimeError("Catalog pagination limit exceeded")
+    raise RuntimeError("Catalog pagination exceeded 100,000 records; aborting to avoid partial import selection")
 
 
 def slug_for(name):
