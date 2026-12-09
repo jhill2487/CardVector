@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: pokewallet-set-images
+  group: pokewallet-single-image-canary
   cancel-in-progress: false
 jobs:
   stage-one:
