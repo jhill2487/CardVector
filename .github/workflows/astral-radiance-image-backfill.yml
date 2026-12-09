@@ -1,0 +1,121 @@
+name: Astral Radiance two-printing image backfill
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/astral-radiance-image-backfill.yml']
+permissions:
+  contents: read
+jobs:
+  await-quota-reset:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Wait for the next UTC quota window
+        run: |
+          python3 - <<'PY'
+          from datetime import datetime, timezone
+          import time
+          start = datetime.fromisoformat("2026-12-10T00:00:25+00:00")
+          now = datetime.now(timezone.utc)
+          wait = (start - now).total_seconds()
+          if not -3600 <= wait <= 1200:
+              raise SystemExit("Outside the authorized one-time backfill window")
+          if wait > 0:
+              print(f"Waiting {wait:.0f} seconds for provider quota reset", flush=True)
+              time.sleep(wait)
+          PY
+  stage:
+    needs: await-quota-reset
+    concurrency:
+      group: pokewallet-set-images
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      POKEWALLET_API_KEY: ${{ secrets.POKEWALLET_API_KEY }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+      CARDVECTOR_WAIT_HOURLY_RESET: '0'
+      PYTHONPATH: Tools
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install boto3==1.35.99
+      - name: Import only Ursaluna 124 and Unidentified Fossil 157
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import import_pokewallet_set_images as imp
+          import pokewallet_api_budget as quota
+          from run_hourly_pokewallet_images import archive_coverage
+          from audit_r2_catalog_matches import artwork_keys
+          
+          imp.SET_ID = "3040"
+          imp.SET_SLUG = "astral-radiance"
+          targets = [["pk_566af38db3ee055309f8417e742b47beb47a139c70edb592654a14e98f85b70935c0e8fa4bc40077c1a3ba52f1b3f6","124/189","Ursaluna"],["pk_2382e70f67e1453757462882a66026dedb2bda526686071b20a22db1510e27aa24b093285a6ab30bff7223939e759b","157/189","Unidentified Fossil"]]
+          headers = imp.db_headers()
+          cards = imp.rows(headers)
+          selected = []
+          for pid, number, name in targets:
+              rows = [c for c in cards if c["provider_id"] == pid or c["card_number"] == number]
+              if len(rows) != 1 or (rows[0]["provider_id"], rows[0]["card_number"], rows[0]["card_name"]) != (pid, number, name):
+                  raise SystemExit("Expected printing not uniquely identified: " + number)
+              if sum(c["provider_id"][:19] == pid[:19] for c in cards) != 1:
+                  raise SystemExit("Storage prefix not unique: " + number)
+              selected.append(rows[0])
+          
+          review_by_id = imp.existing_reviews(headers, selected)
+          covered = archive_coverage(
+              [{**c, "set_id":imp.SET_ID, "set_name":"SWSH10: Astral Radiance"} for c in cards],
+              artwork_keys(), {imp.SET_ID:{"language":"eng"}}
+          )
+          client = imp.r2_client()
+          bucket = os.environ["R2_BUCKET"]
+          unresolved = []
+          def reserve():
+              result = quota.reserve(headers, "image_only", 1000)
+              if not result["allowed"]:
+                  print("Image reservation denied:", result.get("reason", "unknown"))
+              return result["allowed"]
+          
+          for i, card in enumerate(selected):
+              pid, number = card["provider_id"], card["card_number"]
+              review = review_by_id.get(pid)
+              if card.get("image_path") or card["image_status"] == "matched" or (review and review.get("candidate_path")):
+                  print("Existing artwork preserved:", number)
+                  continue
+              if pid in covered or review or card["image_status"] not in ("pending", "missing"):
+                  print("Protected existing archive evidence or review:", number)
+                  unresolved.append(number)
+                  continue
+              prefix = "archive/" + imp.path_for(card, "jpg").rsplit(".", 1)[0] + "."
+              if client.list_objects_v2(Bucket=bucket, Prefix=prefix, MaxKeys=1).get("KeyCount", 0):
+                  print("Existing R2 printing protected:", number)
+                  unresolved.append(number)
+                  continue
+              report = imp.run(limit=1, provider_id=pid, before_request=reserve, require_staff=False)
+              if report["counts"]["uploaded"] == 1:
+                  staged = imp.existing_reviews(headers, [card]).get(pid) or {}
+                  key = "archive/" + (staged.get("candidate_path") or "")
+                  if staged.get("review_status") != "pending_review" or not key.startswith(prefix):
+                      raise SystemExit("Could not confirm pending review for " + number)
+                  obj = client.head_object(Bucket=bucket, Key=key)
+                  if obj["ContentLength"] < 256 or not obj["ContentType"].startswith("image/") or obj.get("Metadata", {}).get("set-id") != imp.SET_ID:
+                      raise SystemExit("R2 object metadata did not match for " + number)
+                  print(json.dumps({"staged":number, "card":card["card_name"], "r2_key":key, "bytes":obj["ContentLength"]}))
+              else:
+                  unresolved.append(number)
+              if i + 1 < len(selected) and (report["budget_exhausted"] or report["counts"]["rate_limited"]
+                  or not report["quota_remaining_day"] or not report["quota_remaining_hour"]):
+                  unresolved.extend(c["card_number"] for c in selected[i+1:])
+                  break
+          if unresolved:
+              raise SystemExit("Not staged: " + ", ".join(unresolved))
+          PY
