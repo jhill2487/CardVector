@@ -20,6 +20,11 @@ from audit_r2_catalog_matches import (artwork_keys, folder_and_filename, parse_s
 
 MAX_REQUESTS_PER_RUN = 100
 REST_PAGE = 1000
+# These describe artwork rarity in the catalog, not a separate same-number finish.
+# Never strip a stamp, edition, or foil designation.
+ARTWORK_LABEL = re.compile(
+    r"-(?:alternate-full-art|alternate-art-secret|alternate-art|alt-art|full-art|secret)$"
+)
 
 
 def records(table, fields, headers, *, order="set_id"):
@@ -47,24 +52,45 @@ def slug_for(name):
     return slug
 
 
-def archive_coverage(cards, keys, languages):
-    """Keep proven existing R2 identities out of the download queue, not approvals."""
-    direct=collections.Counter()
+def archive_name_variants(card):
+    identity=slug(card["card_name"])
+    number,_,denominator=str(card.get("card_number") or "").partition("/")
+    digits=canon_number(number)
+    # Some metadata repeats the exact collector number inside the display name.
+    # Remove a trailing number only when it matches this card, plus its own
+    # denominator if present. A stamp or foil label is still prohibited.
+    if re.fullmatch(r"[a-z]*\d+",digits):
+        token=re.sub(r"([a-z]*)(\d+)",r"\g<1>0*\2",digits)
+        suffix=r"-"+token
+        if denominator.isdecimal():
+            suffix+=r"(?:-0*"+str(int(denominator))+r")?"
+        numeric_label=re.compile(suffix+r"$")
+        names={identity,numeric_label.sub("",identity)}
+        names.update(ARTWORK_LABEL.sub("",name) for name in tuple(names))
+        names.update(numeric_label.sub("",name) for name in tuple(names))
+    else:
+        names={identity,ARTWORK_LABEL.sub("",identity)}
+    return {name.replace("-","") for name in names if name}
+
+
+def archive_matches(cards, keys, languages):
+    """Find unambiguous existing artwork paths; never approve a review."""
+    direct=collections.defaultdict(list)
     indexed=collections.defaultdict(list)
     for key in set(keys):
         item=folder_and_filename(key)
-        if not item:
+        if not item or not key.startswith("archive/"):
             continue
-        source,folder,filename,_=item
+        source,folder,filename,path=item
         if source=="pokewallet":
             m=PRINT_ID.search(filename)
             if m:
-                direct[m.group(1).lower()]+=1
+                direct[m.group(1).lower()].append(path)
         elif source in ("english","set-archive"):
             parsed=parse_standard_filename(filename)
             if parsed:
                 code,number,name=parsed
-                indexed[slug(folder),number].append((canonical_code(code),name))
+                indexed[slug(folder),number].append((canonical_code(code),name,path))
     groups=collections.defaultdict(list)
     folds=collections.defaultdict(set)
     owners=collections.Counter()
@@ -76,7 +102,7 @@ def archive_coverage(cards, keys, languages):
     for sid, group in groups.items():
         for folder in set_slugs(group[0]["set_name"]):
             folds[folder].add(sid)
-    covered=set()
+    covered={}
     for sid,group in groups.items():
         if (languages.get(sid) or {}).get("language")!="eng":
             continue
@@ -100,26 +126,77 @@ def archive_coverage(cards, keys, languages):
         for card in group:
             pid=card["provider_id"]
             fp=pid[3:19].lower()
-            if owners[fp]==1 and direct[fp]==1:
-                covered.add(pid)
+            if owners[fp]==1 and len(direct[fp])==1:
+                covered[pid]=direct[fp][0]
                 continue
             number=canon_number(card.get("card_number"))
             if not number or number_counts[number]!=1 or SPECIAL.search(card.get("card_name") or ""):
                 continue
             if len(codes)!=1:
                 continue
-            matches=[(code,name) for folder in folders for code,name in indexed.get((folder,number),[])
-                     if code in codes and (not name or name==slug(card["card_name"]))]
+            matches=[(name,path) for folder in folders for code,name,path in indexed.get((folder,number),[])
+                     if code in codes]
             if len(matches)==1:
-                covered.add(pid)
+                name,path=matches[0]
+                if not name or name.replace("-","") in archive_name_variants(card):
+                    covered[pid]=path
     return covered
+
+
+def archive_coverage(cards, keys, languages):
+    """Keep proven existing R2 identities out of the download queue."""
+    return set(archive_matches(cards, keys, languages))
+
+
+def stage_archive_reviews(headers,cards,reviews,matches):
+    """Insert pending reviews for unclaimed R2 keys; never change a review."""
+    def normalized(path):
+        return (path or "").removeprefix("archive/")
+    claims=collections.defaultdict(set)
+    for pid, review in reviews.items():
+        if review.get("candidate_path"):
+            claims[normalized(review["candidate_path"])].add(pid)
+    for card in cards:
+        if card.get("image_path"):
+            claims[normalized(card["image_path"])].add(card["provider_id"])
+    for pid,path in matches.items():
+        claims[normalized(path)].add(pid)
+    by_id={c["provider_id"]:c for c in cards}
+    proposed=[]
+    for pid,path in sorted(matches.items()):
+        card=by_id[pid]
+        if (pid in reviews or card.get("image_path")
+            or card["image_status"] not in ("pending","missing","needs_review")
+            or claims[normalized(path)]!={pid}):
+            continue
+        proposed.append({"provider_id":pid,"candidate_path":path,
+            "review_status":"pending_review","reviewed_by":None,
+            "notes":"Existing R2 archive; exact set and collector identity or unique provider image ID. Visual review required. No automatic approval."})
+    staged_by_set=collections.Counter()
+    write_headers={**headers,"Prefer":"resolution=ignore-duplicates,return=representation"}
+    query=urllib.parse.urlencode({"on_conflict":"provider_id",
+        "select":"provider_id,review_status,candidate_path"})
+    for start in range(0,len(proposed),75):
+        chunk=proposed[start:start+75]
+        expected={row["provider_id"]:row["candidate_path"] for row in chunk}
+        result=json.loads(importer.request(importer.DB+"cv_admin_image_reviews?"+query,
+                                          write_headers,method="POST",payload=chunk))
+        for row in result:
+            pid=row["provider_id"]
+            if row.get("review_status")!="pending_review" or row.get("candidate_path")!=expected.get(pid):
+                raise RuntimeError("Unexpected archive staging response")
+            reviews[pid]=row
+            staged_by_set[str(by_id[pid]["set_id"])]+=1
+    print(json.dumps({"archive_staged":sum(staged_by_set.values()),
+                      "archive_staged_by_set":dict(staged_by_set)},sort_keys=True),flush=True)
+    return staged_by_set
 
 
 def canonical_code(code):
     return re.sub(r"^([a-z]+)0+(\d)",r"\1\2",code.lower())
 
 
-def eligible_sets(headers, r2_keys=()):
+def eligible_sets(headers, r2_keys=(), *, stage_archive=False):
     languages = {str(x["set_id"]): x for x in
                  records("cv_admin_set_languages",
                          "set_id,language,expected_card_count", headers)}
@@ -130,7 +207,12 @@ def eligible_sets(headers, r2_keys=()):
                records("cv_admin_image_reviews",
                        "provider_id,review_status,candidate_path", headers,
                        order="provider_id")}
-    covered=archive_coverage(cards,r2_keys,languages) if r2_keys else set()
+    if stage_archive:
+        matches=archive_matches(cards,r2_keys,languages)
+        stage_archive_reviews(headers,cards,reviews,matches)
+        covered=set(matches)
+    else:
+        covered=archive_coverage(cards,r2_keys,languages) if r2_keys else set()
     grouped = {}
     for c in cards:
         grouped.setdefault(str(c["set_id"]), []).append(c)
@@ -205,10 +287,12 @@ def run():
     remaining_daily=max(0,daily_cap-int(today.get("image_requests") or 0)-int(today.get("metadata_requests") or 0))
     budget=min(MAX_REQUESTS_PER_RUN,remaining_daily,quota.hourly_remaining(headers))
     print(json.dumps({"daily_room":remaining_daily,"hourly_budget":budget}),flush=True)
+    # Existing archive files cost zero PokéWallet calls and should still
+    # enter the review queue when an hourly or daily provider limit is reached.
+    keys=artwork_keys()  # fail closed if R2 cannot be checked
+    candidates=eligible_sets(headers,keys,stage_archive=True)
     if not budget:
         return
-    keys=artwork_keys()  # fail closed if R2 cannot be checked
-    candidates=eligible_sets(headers,keys)
     print(json.dumps({"eligible_sets":len(candidates),"r2_objects_checked":len(keys),
                       "image_ready":sum(c["missing"] for c in candidates),
                       "r2_existing_excluded":sum(len(c.get("covered_ids",[])) for c in candidates)}),flush=True)

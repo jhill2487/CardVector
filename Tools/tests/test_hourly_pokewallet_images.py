@@ -29,6 +29,71 @@ class HourlyImageTests(unittest.TestCase):
         self.assertEqual(hourly.archive_coverage(rows,keys,{"23600":{"language":"eng"}}),
                          {rows[0]["provider_id"], rows[2]["provider_id"]})
 
+    def test_archive_matches_artwork_labels_only_with_exact_identity(self):
+        def fixture(number,name,char):
+            return dict(card(number,"3040"),provider_id="pk_"+char*64,
+                        card_name=name,set_name="SWSH10: Astral Radiance")
+        rows=[fixture(162,"Hisuian Lilligant V Alternate Full Art","a"),
+              fixture(163,"Hisuian Lilligant V Full Art","b"),
+              fixture(164,"Beedrill V Staff","c"),
+              fixture(165,"Origin Forme Dialga V Secret","d"),
+              fixture(166,"Starmie V Full Art","e"),
+              fixture(167,"Beedrill V Alternate Full Art","f"),
+              fixture(167,"Beedrill V Full Art","1"),
+              fixture(168,"Origin Forme Dialga VSTAR 168 189 Secret","2"),
+              fixture(169,"Origin Forme Palkia VSTAR Secret 169","3"),
+              fixture(170,"Scyther 171","4")]
+        rows[7]["card_number"]="168/189"
+        prefix="archive/Pokemon TCG/Pokemon TCG/astral-radiance/"
+        keys=[prefix+n for n in [
+              "en_US-SWSH10-162-hisuian_lilligant_v.jpg",
+              "en_US-SWSH9-163-hisuian_lilligant_v.jpg",
+              "en_US-SWSH10-164-beedrill_v.jpg",
+              "en_US-SWSH10-165-palkia_v.jpg",
+              "en_US-SWSH10-166-starmie_v.jpg",
+              "en_US-SWSH10-166-starmie_v_variant.jpg",
+              "en_US-SWSH10-167-beedrill_v.jpg",
+              "en_US-SWSH10-168-origin_forme_dialga_vstar.jpg",
+              "en_US-SWSH10-169-origin_forme_palkia_vstar.jpg",
+              "en_US-SWSH10-170-scyther.jpg"]]
+        result=hourly.archive_matches(rows,keys,{"3040":{"language":"eng"}})
+        self.assertEqual(result,{rows[i]["provider_id"]:keys[j].removeprefix("archive/")
+                                 for i,j in [(0,0),(7,7),(8,8)]})
+
+    def test_archive_staging_preserves_claims_and_inserts_pending_only(self):
+        cards=[card(n,"3040") for n in range(1,5)]
+        a,b,c,d=[row["provider_id"] for row in cards]
+        reviews={b:{"review_status":"rejected","candidate_path":"rejected.jpg"},
+                 c:{"review_status":"approved","candidate_path":"archive/used.jpg"}}
+        matches={a:"correct.jpg",b:"replacement.jpg",d:"used.jpg"}
+        def db(url,headers,*,method,payload):
+            self.assertEqual(method,"POST")
+            self.assertIn("ignore-duplicates",headers["Prefer"])
+            self.assertEqual(len(payload),1)
+            row=payload[0]
+            self.assertEqual((row["provider_id"],row["review_status"],row["candidate_path"]),
+                             (a,"pending_review","correct.jpg"))
+            self.assertIsNone(row["reviewed_by"])
+            return hourly.json.dumps(payload)
+        with patch.object(hourly.importer,"request",side_effect=db):
+            self.assertEqual(hourly.stage_archive_reviews({},cards,reviews,matches),{"3040":1})
+        self.assertEqual(reviews[a]["review_status"],"pending_review")
+        self.assertEqual(reviews[b]["review_status"],"rejected")
+        self.assertEqual(reviews[c]["review_status"],"approved")
+
+    def test_archive_stages_even_without_provider_headroom(self):
+        secrets={n:"dummy" for n in ("SUPABASE_SERVICE_ROLE_KEY","POKEWALLET_API_KEY",
+                 "R2_ACCOUNT_ID","R2_ACCESS_KEY_ID","R2_SECRET_ACCESS_KEY","R2_BUCKET")}
+        with patch.dict(os.environ,secrets), patch.object(hourly,"artwork_keys",return_value=["archive/test.jpg"]), \
+             patch.object(hourly,"eligible_sets",return_value=[]) as eligible, \
+             patch.object(hourly.importer,"db_headers",return_value={}), \
+             patch.object(hourly.quota,"current",return_value=None), \
+             patch.object(hourly.quota,"hourly_remaining",return_value=0), \
+             patch.object(hourly.importer,"run") as download:
+            hourly.run()
+        eligible.assert_called_once_with({},["archive/test.jpg"],stage_archive=True)
+        download.assert_not_called()
+
     def test_budget_denial_stops_before_second_set(self):
         selected=[dict(set_id=str(i),slug="set",missing=1) for i in (101,102)]
         secrets={n:"dummy" for n in ("SUPABASE_SERVICE_ROLE_KEY","POKEWALLET_API_KEY",
