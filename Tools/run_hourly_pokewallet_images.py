@@ -102,6 +102,9 @@ def archive_matches(cards, keys, languages):
     for sid, group in groups.items():
         for folder in set_slugs(group[0]["set_name"]):
             folds[folder].add(sid)
+    named_groups=collections.defaultdict(set)
+    for sid,group in groups.items():
+        named_groups[slug(group[0]["set_name"])].add(sid)
     covered={}
     for sid,group in groups.items():
         if (languages.get(sid) or {}).get("language")!="eng":
@@ -122,6 +125,18 @@ def archive_matches(cards, keys, languages):
                 if (parsed and parsed[1]==canon_number(card["card_number"])
                     and (not parsed[2] or parsed[2]==slug(card["card_name"]))):
                     codes.add(canonical_code(parsed[0]))
+        # Trainer Gallery is cataloged as a separate set but can live in
+        # the exact parent expansion's R2 folder. Only TG-prefixed numbers
+        # with an embedded card name can match through that folder.
+        parent_folders=set()
+        gallery=re.fullmatch(r"(.+) Trainer Gallery",set_name,re.I)
+        if gallery and explicit:
+            parents=named_groups[slug(gallery.group(1))]
+            if len(parents)==1:
+                parent_id=next(iter(parents))
+                if (languages.get(parent_id) or {}).get("language")=="eng":
+                    parent_folders={f for f in set_slugs(groups[parent_id][0]["set_name"])
+                                    if folds[f]=={parent_id}}
         number_counts=collections.Counter(canon_number(c.get("card_number")) for c in group)
         for card in group:
             pid=card["provider_id"]
@@ -134,11 +149,13 @@ def archive_matches(cards, keys, languages):
                 continue
             if len(codes)!=1:
                 continue
-            matches=[(name,path) for folder in folders for code,name,path in indexed.get((folder,number),[])
+            scan_folders=folders | (parent_folders if re.fullmatch(r"tg\d+",number) else set())
+            matches=[(name,path,folder) for folder in scan_folders
+                     for code,name,path in indexed.get((folder,number),[])
                      if code in codes]
             if len(matches)==1:
-                name,path=matches[0]
-                if not name or name.replace("-","") in archive_name_variants(card):
+                name,path,folder=matches[0]
+                if (not name and folder in folders) or (name and name.replace("-","") in archive_name_variants(card)):
                     covered[pid]=path
     return covered
 

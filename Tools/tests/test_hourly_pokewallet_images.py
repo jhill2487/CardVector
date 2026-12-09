@@ -60,6 +60,18 @@ class HourlyImageTests(unittest.TestCase):
         self.assertEqual(result,{rows[i]["provider_id"]:keys[j].removeprefix("archive/")
                                  for i,j in [(0,0),(7,7),(8,8)]})
 
+    def test_shared_trainer_gallery_folder_needs_exact_parent_prefix_and_name(self):
+        parent=dict(card(1,"3040"),set_name="SWSH10: Astral Radiance",card_name="Abomasnow")
+        gallery=dict(card(2,"3068"),set_name="SWSH10: Astral Radiance Trainer Gallery",
+                     card_name="Abomasnow",card_number="TG01/TG30")
+        wrong=dict(card(3,"3068"),set_name=gallery["set_name"],card_name="Flapple",card_number="TG02/TG30")
+        languages={sid:{"language":"eng"} for sid in ("3040","3068")}
+        base="archive/Pokemon TCG/Pokemon TCG/astral-radiance/"
+        keys=[base+"en_US-SWSH10-TG001-abomasnow.jpg",
+              base+"en_US-SWSH09-TG002-flapple.jpg",base+"swsh10_en_tg002_std.jpg"]
+        got=hourly.archive_matches([parent,gallery,wrong],keys,languages)
+        self.assertEqual(got,{gallery["provider_id"]:keys[0].removeprefix("archive/")})
+
     def test_archive_staging_preserves_claims_and_inserts_pending_only(self):
         cards=[card(n,"3040") for n in range(1,5)]
         a,b,c,d=[row["provider_id"] for row in cards]
