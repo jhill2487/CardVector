@@ -16,6 +16,38 @@ def card(num, set_id, status="missing", path=None):
 
 
 class HourlyImageTests(unittest.TestCase):
+    def test_r2_skip_uses_exact_id_or_set_identity_and_keeps_foreign_code(self):
+        rows=[dict(card(1,"23600"),provider_id="pk_"+"a"*64,card_name="Pikachu",
+                   set_name="SWSH08: Fusion Strike"),
+              dict(card(2,"23600"),provider_id="pk_"+"b"*64,card_name="Raichu",
+                   set_name="SWSH08: Fusion Strike"),
+              dict(card(3,"23600"),provider_id="pk_"+"c"*64,card_name="Jigglypuff",
+                   set_name="SWSH08: Fusion Strike")]
+        keys=["archive/Pokemon TCG/Pokemon TCG/fusion-strike/en_US-SWSH8-001-pikachu.jpg",
+              "archive/Pokemon TCG/Pokemon TCG/fusion-strike/en_US-SWSH9-002-raichu.jpg",
+              "archive/pokewallet/old-folder/003_"+"c"*16+".jpg"]
+        self.assertEqual(hourly.archive_coverage(rows,keys,{"23600":{"language":"eng"}}),
+                         {rows[0]["provider_id"], rows[2]["provider_id"]})
+
+    def test_budget_denial_stops_before_second_set(self):
+        selected=[dict(set_id=str(i),slug="set",missing=1) for i in (101,102)]
+        secrets={n:"dummy" for n in ("SUPABASE_SERVICE_ROLE_KEY","POKEWALLET_API_KEY",
+                 "R2_ACCOUNT_ID","R2_ACCESS_KEY_ID","R2_SECRET_ACCESS_KEY","R2_BUCKET")}
+        def run_denied(**kwargs):
+            self.assertFalse(kwargs["before_request"]())
+            return {"attempted":0,"remaining_unstaged":1,"counts":{"uploaded":0},
+                    "budget_exhausted":True}
+        with patch.dict(os.environ,secrets), patch.object(hourly,"artwork_keys",return_value=[]), \
+             patch.object(hourly,"eligible_sets",return_value=selected), \
+             patch.object(hourly.importer,"db_headers",return_value={}), \
+             patch.object(hourly.importer,"r2_client",return_value=MagicMock()), \
+             patch.object(hourly.quota,"current",return_value=None), \
+             patch.object(hourly.quota,"hourly_remaining",return_value=100), \
+             patch.object(hourly.quota,"reserve",return_value={"allowed":False,"reason":"hourly_quota"}), \
+             patch.object(hourly.importer,"run",side_effect=run_denied) as run:
+            hourly.run()
+        self.assertEqual(run.call_count,1)
+
     def test_name_to_slug_is_generic(self):
         self.assertEqual(hourly.slug_for("SV: Shrouded Fable"), "shrouded-fable")
         self.assertEqual(hourly.slug_for("SV07: Stellar Crown"), "stellar-crown")
@@ -76,7 +108,8 @@ class HourlyImageTests(unittest.TestCase):
              patch.object(hourly,"eligible_sets",return_value=selected),\
              patch.object(hourly.importer,"db_headers",return_value={}),\
              patch.object(hourly.importer,"r2_client",return_value=MagicMock()),\
-             patch.object(hourly.quota,"choose_image_cap",return_value=900),\
+             patch.object(hourly,"artwork_keys",return_value=[]),\
+             patch.object(hourly.quota,"hourly_remaining",return_value=100),\
              patch.object(hourly.quota,"current",return_value=None),\
              patch.object(hourly.quota,"reserve",return_value={"allowed":True}),\
              patch.object(hourly.importer,"run",return_value=result) as do_run,\
@@ -103,7 +136,8 @@ class HourlyImageTests(unittest.TestCase):
              patch.object(hourly,"eligible_sets",return_value=selected),\
              patch.object(hourly.importer,"db_headers",return_value={}),\
              patch.object(hourly.importer,"r2_client",return_value=MagicMock()),\
-             patch.object(hourly.quota,"choose_image_cap",return_value=900),\
+             patch.object(hourly,"artwork_keys",return_value=[]),\
+             patch.object(hourly.quota,"hourly_remaining",return_value=100),\
              patch.object(hourly.quota,"current",return_value=None),\
              patch.object(hourly.quota,"reserve",return_value={"allowed":True}),\
              patch.object(hourly.importer,"run",side_effect=results) as do_run,\

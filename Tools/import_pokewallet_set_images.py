@@ -122,7 +122,7 @@ def r2_client():
         aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
         region_name="auto",config=Config(signature_version="s3v4",retries={"max_attempts":3}))
 
-def run(limit=1,delay=5.0,provider_id=None,before_request=None,*,require_staff=True):
+def run(limit=1,delay=5.0,provider_id=None,before_request=None,*,require_staff=True,skip_provider_ids=()):
     if not 1<=limit<=250: raise ValueError("Limit must be between 1 and 250")
     if not 0<=delay<=120: raise ValueError("Invalid delay")
     for key in ("SUPABASE_SERVICE_ROLE_KEY","POKEWALLET_API_KEY",
@@ -135,7 +135,8 @@ def run(limit=1,delay=5.0,provider_id=None,before_request=None,*,require_staff=T
         ("pending","missing","needs_review","matched") for c in cards):
         raise RuntimeError("Set catalog missing or unexpectedly changed; no imports made")
     reviews=existing_reviews(headers,cards)
-    remaining=unprocessed_cards(cards,reviews)
+    skip_ids=set(skip_provider_ids)
+    remaining=[c for c in unprocessed_cards(cards,reviews) if c["provider_id"] not in skip_ids]
     if provider_id:
         selected=[c for c in cards if c["provider_id"]==provider_id]
         if len(selected)!=1 or (require_staff and "staff" not in selected[0]["card_name"].lower()):
@@ -317,7 +318,7 @@ def run(limit=1,delay=5.0,provider_id=None,before_request=None,*,require_staff=T
         if quota_remaining<=0:
             print("Stopping: PokéWallet daily quota exhausted")
             break
-    still_unstaged=unprocessed_cards(cards,reviews)
+    still_unstaged=[c for c in unprocessed_cards(cards,reviews) if c['provider_id'] not in skip_ids]
     summary={"set_id":SET_ID,"attempted":attempts,
         "remaining_unstaged":len(still_unstaged),
         "next_card_number":still_unstaged[0]["card_number"] if still_unstaged else None,

@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/hourly-pokewallet-images.yml'
       - 'Tools/run_hourly_pokewallet_images.py'
+      - 'Tools/audit_r2_catalog_matches.py'
       - 'Tools/import_pokewallet_set_images.py'
       - 'Tools/autoapprove_pokewallet_set.py'
       - 'Tools/tests/test_hourly_pokewallet_images.py'
@@ -12,8 +13,8 @@ on:
 
   workflow_dispatch:
   schedule:
-    # One R2 import batch each UTC hour, with atomic provider quota checks.
-    - cron: '17 * * * *'
+    # Retry late/missed starts; shared reservations still cap total calls per hour.
+    - cron: '7,27,47 * * * *'
 permissions:
   contents: read
 concurrency:

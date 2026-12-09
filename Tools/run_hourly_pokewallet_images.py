@@ -6,6 +6,7 @@ catalog imports. Approved artwork is never downloaded again. Finish one set befo
 proceeding to the next, retry incomplete sets on later hours, and automatically
 approve fully verified sets without a human reviewer impersonation.
 """
+import collections
 import json
 import os
 import re
@@ -14,6 +15,8 @@ import urllib.parse
 import import_pokewallet_set_images as importer
 import autoapprove_pokewallet_set as approval
 import pokewallet_api_budget as quota
+from audit_r2_catalog_matches import (artwork_keys, folder_and_filename, parse_standard_filename,
+    canon_number, set_slugs, slug, KNOWN_FOLDERS, SPECIAL, PRINT_ID)
 
 MAX_REQUESTS_PER_RUN = 100
 REST_PAGE = 1000
@@ -44,7 +47,79 @@ def slug_for(name):
     return slug
 
 
-def eligible_sets(headers):
+def archive_coverage(cards, keys, languages):
+    """Keep proven existing R2 identities out of the download queue, not approvals."""
+    direct=collections.Counter()
+    indexed=collections.defaultdict(list)
+    for key in set(keys):
+        item=folder_and_filename(key)
+        if not item:
+            continue
+        source,folder,filename,_=item
+        if source=="pokewallet":
+            m=PRINT_ID.search(filename)
+            if m:
+                direct[m.group(1).lower()]+=1
+        elif source in ("english","set-archive"):
+            parsed=parse_standard_filename(filename)
+            if parsed:
+                code,number,name=parsed
+                indexed[slug(folder),number].append((canonical_code(code),name))
+    groups=collections.defaultdict(list)
+    folds=collections.defaultdict(set)
+    owners=collections.Counter()
+    for card in cards:
+        groups[str(card["set_id"])].append(card)
+        pid=card["provider_id"]
+        if importer.VALID_ID.fullmatch(pid):
+            owners[pid[3:19].lower()]+=1
+    for sid, group in groups.items():
+        for folder in set_slugs(group[0]["set_name"]):
+            folds[folder].add(sid)
+    covered=set()
+    for sid,group in groups.items():
+        if (languages.get(sid) or {}).get("language")!="eng":
+            continue
+        set_name=group[0]["set_name"]
+        known=KNOWN_FOLDERS.get(sid)
+        folders={slug(known[0])} if known else {f for f in set_slugs(set_name) if folds[f]=={sid}}
+        explicit=re.match(r"^([A-Z]{1,6}\d{1,3}(?:-[0-9]+)?):",set_name,re.I)
+        codes={canonical_code(known[1])} if known else ({canonical_code(explicit.group(1))} if explicit else set())
+        if not codes:
+            # A previously approved card may establish the set-code/folder pair.
+            for card in group:
+                path=card.get("image_path") or ""
+                item=folder_and_filename(path)
+                if not item or item[0] not in ("english","set-archive") or slug(item[1]) not in folders:
+                    continue
+                parsed=parse_standard_filename(item[2])
+                if (parsed and parsed[1]==canon_number(card["card_number"])
+                    and (not parsed[2] or parsed[2]==slug(card["card_name"]))):
+                    codes.add(canonical_code(parsed[0]))
+        number_counts=collections.Counter(canon_number(c.get("card_number")) for c in group)
+        for card in group:
+            pid=card["provider_id"]
+            fp=pid[3:19].lower()
+            if owners[fp]==1 and direct[fp]==1:
+                covered.add(pid)
+                continue
+            number=canon_number(card.get("card_number"))
+            if not number or number_counts[number]!=1 or SPECIAL.search(card.get("card_name") or ""):
+                continue
+            if len(codes)!=1:
+                continue
+            matches=[(code,name) for folder in folders for code,name in indexed.get((folder,number),[])
+                     if code in codes and (not name or name==slug(card["card_name"]))]
+            if len(matches)==1:
+                covered.add(pid)
+    return covered
+
+
+def canonical_code(code):
+    return re.sub(r"^([a-z]+)0+(\d)",r"\1\2",code.lower())
+
+
+def eligible_sets(headers, r2_keys=()):
     languages = {str(x["set_id"]): x for x in
                  records("cv_admin_set_languages",
                          "set_id,language,expected_card_count", headers)}
@@ -55,6 +130,7 @@ def eligible_sets(headers):
                records("cv_admin_image_reviews",
                        "provider_id,review_status,candidate_path", headers,
                        order="provider_id")}
+    covered=archive_coverage(cards,r2_keys,languages) if r2_keys else set()
     grouped = {}
     for c in cards:
         grouped.setdefault(str(c["set_id"]), []).append(c)
@@ -70,7 +146,9 @@ def eligible_sets(headers):
             continue
         if not all(c.get("card_name") and c.get("card_number") for c in group):
             continue
-        missing = importer.unprocessed_cards(group, reviews)
+        unstaged = importer.unprocessed_cards(group, reviews)
+        covered_ids=[c['provider_id'] for c in unstaged if c['provider_id'] in covered]
+        missing=[c for c in unstaged if c['provider_id'] not in covered]
         if not missing:
             continue
         if any(not importer.VALID_ID.fullmatch(c["provider_id"]) for c in missing):
@@ -83,6 +161,7 @@ def eligible_sets(headers):
             "set_id": set_id, "slug": slug_for(group[0]["set_name"]),
             "count": len(group), "missing": len(missing),
             "partially_staged": partially_staged,
+            "covered_ids": covered_ids,
         })
     # Continue any partially staged set first, then finish the smallest remaining
     # whole set efficiently. Optional administrative priority changes ORDER only.
@@ -102,61 +181,60 @@ def run():
         if not os.getenv(key):
             raise RuntimeError("Missing required image importer secret: " + key)
     headers = importer.db_headers()
-    candidates = eligible_sets(headers)
-    print(json.dumps({"eligible_sets":len(candidates),
-                      "next_set":candidates[0] if candidates else None}), flush=True)
-    ready=sum(s["missing"] for s in candidates)
-    daily_cap=quota.choose_image_cap(headers,ready)
-    today=quota.current(headers)
-    remaining_daily=daily_cap-int(today["image_requests"]) if today else daily_cap
-    budget=min(MAX_REQUESTS_PER_RUN,max(0,remaining_daily))
-    print(json.dumps({"image_ready":ready,"daily_image_cap":daily_cap,
-                      "daily_images_reserved":daily_cap-remaining_daily,
-                      "hourly_budget":budget}),flush=True)
-    if budget==0:
-        print("Image allocation reached; remaining requests belong to metadata",flush=True)
+    today=quota.current(headers) or {}
+    daily_cap=1000
+    remaining_daily=max(0,daily_cap-int(today.get("image_requests") or 0)-int(today.get("metadata_requests") or 0))
+    budget=min(MAX_REQUESTS_PER_RUN,remaining_daily,quota.hourly_remaining(headers))
+    print(json.dumps({"daily_room":remaining_daily,"hourly_budget":budget}),flush=True)
+    if not budget:
         return
-    runs = []
+    keys=artwork_keys()  # fail closed if R2 cannot be checked
+    candidates=eligible_sets(headers,keys)
+    print(json.dumps({"eligible_sets":len(candidates),"r2_objects_checked":len(keys),
+                      "image_ready":sum(c["missing"] for c in candidates),
+                      "r2_existing_excluded":sum(len(c.get("covered_ids",[])) for c in candidates)}),flush=True)
+    attempted_total=0
+    runs=[]
+    denial=None
     def reserve_image():
-        result=quota.reserve(headers,"image",daily_cap)
+        nonlocal denial
+        result=quota.reserve(headers,"image_only",daily_cap)
+        if not result["allowed"]:
+            denial=result.get("reason") or "shared_budget_denied"
         return result["allowed"]
-    r2 = importer.r2_client()
+
+    r2=importer.r2_client()
     for candidate in candidates:
-        if budget <= 0:
+        if budget<=0:
             break
-        importer.SET_ID = candidate["set_id"]
-        importer.SET_SLUG = candidate["slug"]
-        missing = candidate["missing"]
-        while missing > 0 and budget > 0:
-            # The reusable importer honors provider hourly/day remaining headers;
-            # hourly scheduler does NOT sleep past a reset or waste a free-tier job.
-            batch = importer.run(limit=min(100, budget, missing), delay=5.0, before_request=reserve_image)
-            attempted = batch["attempted"]
-            budget -= attempted
-            runs.append({"set_id":candidate["set_id"], "attempted":attempted,
-                         "uploaded":batch["counts"]["uploaded"],
-                         "remaining":batch["remaining_unstaged"]})
-            if batch.get("budget_exhausted"):
-                print("Image daily reservation limit reached",flush=True)
+        importer.SET_ID=candidate["set_id"]
+        importer.SET_SLUG=candidate["slug"]
+        covered_ids=candidate.get("covered_ids",[])
+        batch=importer.run(limit=min(budget,candidate["missing"]),delay=5.0,
+                           before_request=reserve_image,skip_provider_ids=covered_ids)
+        attempted=batch["attempted"]
+        attempted_total+=attempted
+        budget-=attempted
+        runs.append({"set_id":candidate["set_id"],"attempted":attempted,
+                     "uploaded":batch["counts"]["uploaded"],
+                     "remaining":batch["remaining_unstaged"]})
+        if batch.get("budget_exhausted"):
+            print(json.dumps({"stop_reason":denial or "shared_budget_denied"}),flush=True)
+            break
+        if batch["counts"].get("rate_limited"):
+            print(json.dumps({"stop_reason":"provider_rate_limited"}),flush=True)
+            break
+        if attempted:
+            day,hour=batch.get("quota_remaining_day"),batch.get("quota_remaining_hour")
+            if day is None or hour is None:
+                print(json.dumps({"stop_reason":"provider_headroom_unverified"}),flush=True)
                 break
-            if not batch["remaining_unstaged"]:
-                approved, status = approval.approve_set(
-                    candidate["set_id"], headers, r2, os.environ["R2_BUCKET"])
-                print(json.dumps({"set_id":candidate["set_id"],
-                                  "approved":approved,"status":status}), flush=True)
-                break
-            day = batch.get("quota_remaining_day")
-            hour = batch.get("quota_remaining_hour")
-            if day is None or hour is None or day <= 0 or hour <= 0:
-                print("Pausing imports until next quota window", flush=True)
-                print(json.dumps({"runs":runs,"requests_attempted":MAX_REQUESTS_PER_RUN-budget}))
-                return
-            if attempted == 0 or batch["counts"]["uploaded"] == 0:
-                # Failed/unavailable records remain pending for a later retry,
-                # rather than repeatedly spending requests on them in one hour.
-                break
-            missing = batch["remaining_unstaged"]
-    print(json.dumps({"runs":runs,"requests_attempted":MAX_REQUESTS_PER_RUN-budget}))
+            budget=min(budget,day,hour)
+        if not batch["remaining_unstaged"] and not covered_ids and attempted:
+            approved,status=approval.approve_set(candidate["set_id"],headers,r2,os.environ["R2_BUCKET"])
+            print(json.dumps({"set_id":candidate["set_id"],"approved":approved,"status":status}),flush=True)
+    print(json.dumps({"runs":runs,"requests_attempted":attempted_total,
+                      "uploaded":sum(r["uploaded"] for r in runs)}),flush=True)
 
 
 if __name__ == "__main__":
