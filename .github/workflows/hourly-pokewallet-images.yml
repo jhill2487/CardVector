@@ -1,4 +1,4 @@
-name: PokéWallet images — hourly complete-set importer
+name: PokéWallet images — hourly R2 importer
 on:
   push:
     branches: [main]
@@ -11,6 +11,9 @@ on:
       - 'Tools/pokewallet_api_budget.py'
 
   workflow_dispatch:
+  schedule:
+    # One R2 import batch each UTC hour, with atomic provider quota checks.
+    - cron: '17 * * * *'
 permissions:
   contents: read
 concurrency:
@@ -18,8 +21,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   import-images:
-    # Paused by user: all capacity reserved for English + Japanese card metadata.
-    if: ${{ false }}
+    # Image imports resumed; existing reviews and approved R2 matches are skipped.
     runs-on: ubuntu-latest
     timeout-minutes: 55
     env:
