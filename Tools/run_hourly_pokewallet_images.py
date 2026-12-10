@@ -30,6 +30,81 @@ BASE_SET_LITERAL_NAMES = {
     ("22873", "185/198", "poke-ball"),
     ("2585", "176/202", "pokemon-center-lady"),
 }
+
+# Exact set-ID/folder/code pairs checked against the R2 inventory. These
+# entries also require an embedded card name; they do not grant number-only
+# matching, and never authorize cross-set or special-print approval.
+NAMED_ARCHIVE_FOLDERS = {
+    "2545": ("sword-shield-promos", "promo_swsh"),
+    "1861": ("sun-moon-promos", "promo_sm"),
+    "1451": ("xy-promos", "promo_xy"),
+    "1397": ("aquapolis", "aq"),
+    "1372": ("skyridge", "sk"),
+    "1375": ("expedition", "ex"),
+    "1440": ("gym-challenge", "folder-title"),
+    "1384": ("supreme-victors", "sv"),
+    "1417": ("legends-awakened", "la"),
+    "1406": ("platinum", "pl"),
+    "1380": ("secret-wonders", "sw"),
+    "1441": ("gym-heroes", "heroes"),
+    "1430": ("diamond-pearl", "dp"),
+    "605": ("base-set-2", "b2"),
+    "1368": ("mysterious-treasures", "mt"),
+    "1701": ("breakpoint", "xy9"),
+    "1400": ("black-white", "bw1"),
+    "1429": ("delta-species", "ds"),
+    "1444": ("neo-destiny", "folder-title"),
+    "1379": ("holon-phantoms", "hp"),
+    "1396": ("neo-genesis", "folder-title"),
+    "1391": ("arceus", "ar"),
+    "1428": ("team-rocket-returns", "rr"),
+    "1374": ("legendary-collection", "lc"),
+    "1393": ("ruby-sapphire", "rs"),
+    "1383": ("power-keepers", "pk"),
+    "1410": ("emerald", "em"),
+    "1369": ("stormfront", "sf"),
+    "1405": ("great-encounters", "ge"),
+    "1404": ("deoxys", "dx"),
+    "1395": ("crystal-guardians", "cg"),
+    "1411": ("dragon-frontiers", "df"),
+    "1392": ("sandstorm", "ss"),
+    "1390": ("majestic-dawn", "md"),
+    "1378": ("legend-maker", "lm"),
+    "3064": ("pokemon-go", "pgo"),
+    "1416": ("hidden-legends", "hl"),
+    "1373": ("team-rocket", "tr"),
+    "2685": ("champions-path", "cp"),
+    "2054": ("shining-legends", "sl"),
+    "1434": ("neo-discovery", "folder-title"),
+    "1389": ("neo-revelation", "folder-title"),
+    "635": ("jungle", "ju"),
+    "630": ("fossil", "fo"),
+    "1407": ("black-white-promos", "promo_bw"),
+    "1863": ("sun-moon", "sm1"),
+    "1387": ("xy", "xy1"),
+    "2209": ("forbidden-light", "sm6"),
+    "1398": ("unseen-forces", "uf"),
+}
+
+LEGACY_NAMED_FOLDER_CODES = dict(NAMED_ARCHIVE_FOLDERS.values())
+
+
+def parse_indexed_archive_filename(folder, filename):
+    parsed = parse_standard_filename(filename)
+    legacy_code = LEGACY_NAMED_FOLDER_CODES.get(folder)
+    if not legacy_code:
+        return parsed
+    # Vintage exports embed the full folder name, usually followed by a
+    # short legacy code. Require the exact expected folder and code text.
+    suffix = folder if legacy_code == "folder-title" else folder + "-" + legacy_code
+    stem = re.fullmatch(
+        r"(.+)-" + re.escape(suffix) + r"-([a-z]*\d+)\.(?:jpg|jpeg|png|webp)",
+        filename, re.I,
+    )
+    if stem:
+        return legacy_code, canon_number(stem.group(2)), slug(stem.group(1))
+    return parsed
+
 REST_PAGE = 1000
 # These describe artwork rarity in the catalog, not a separate same-number finish.
 # Never strip a stamp, edition, or foil designation.
@@ -112,7 +187,7 @@ def archive_matches(cards, keys, languages):
                     )
                     if legacy_swsh1:
                         filename = "".join(legacy_swsh1.groups())
-                parsed = parse_standard_filename(filename)
+                parsed = parse_indexed_archive_filename(slug(folder), filename)
             if parsed:
                 code,number,name=parsed
                 indexed[slug(folder),number].append((canonical_code(code),name,path))
@@ -135,7 +210,8 @@ def archive_matches(cards, keys, languages):
         if (languages.get(sid) or {}).get("language")!="eng":
             continue
         set_name=group[0]["set_name"]
-        known=BASE_SET_ARCHIVE_FOLDERS.get(sid) or KNOWN_FOLDERS.get(sid)
+        named_only = NAMED_ARCHIVE_FOLDERS.get(sid)
+        known=BASE_SET_ARCHIVE_FOLDERS.get(sid) or KNOWN_FOLDERS.get(sid) or named_only
         folders={slug(known[0])} if known else {f for f in set_slugs(set_name) if folds[f]=={sid}}
         explicit=re.match(r"^([A-Z]{1,6}\d{1,3}(?:-[0-9]+)?):",set_name,re.I)
         codes={canonical_code(known[1])} if known else ({canonical_code(explicit.group(1))} if explicit else set())
@@ -182,7 +258,8 @@ def archive_matches(cards, keys, languages):
                      if code in codes]
             if len(matches)==1:
                 name,path,folder=matches[0]
-                if (not name and folder in folders) or (name and name.replace("-","") in archive_name_variants(card)):
+                if ((not named_only and not name and folder in folders)
+                        or (name and name.replace("-","") in archive_name_variants(card))):
                     covered[pid]=path
     return covered
 
