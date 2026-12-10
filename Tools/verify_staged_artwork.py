@@ -12,7 +12,7 @@ from urllib.parse import quote, urlparse
 import numpy as np
 from PIL import Image, ImageOps
 
-TCG_SET = {"3040":"swsh10", "2409":"det1", "1426":"dv1", "3068":"swsh10tg",
+TCG_SET = {"2754":"swsh45", "1728":"g1", "3040":"swsh10", "2409":"det1", "1426":"dv1", "3068":"swsh10tg",
            "3020":"swsh9tg", "3172":"swsh11tg", "1525":"dc1", "1919":"sm2"}
 SPECIAL = re.compile(r"\b(?:staff|stamped?|pre[- ]?release|first edition|1st edition|shadowless|pokemon center|pokémon center|cosmos holo|master ball|pok[eé] ball)\b", re.I)
 PICTURE = re.compile(r"\.(?:jpg|jpeg|png|webp)$", re.I)
@@ -80,7 +80,7 @@ def check(row,products,paths):
     parsed=urlparse(row.get("tcgplayer_url") or "")
     product=PRODUCT.fullmatch(parsed.path) if parsed.scheme=="https" and parsed.netloc in ("www.tcgplayer.com","tcgplayer.com") else None
     path=row.get("candidate_path")
-    if (row.get("number_count")!=1 or SPECIAL.search(row["card_name"])
+    if (row.get("number_count")!=1 or (SPECIAL.search(row["card_name"]) and row["card_name"] not in ("Poke Ball","Poké Ball","Pokemon Center Lady","Pokémon Center Lady"))
         or not path_is_safe(path,row) or paths[path.removeprefix("archive/")]!=1):
         return dict(row,verdict="ambiguous or special printing")
     if not product or products[row["set_id"],product[1]]!=1:
