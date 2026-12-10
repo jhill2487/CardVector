@@ -212,6 +212,51 @@ class HourlyImageTests(unittest.TestCase):
         self.assertEqual(sets[1]["ready_or_matched"],2)
         self.assertEqual(sets[1]["missing"],2)
 
+    def test_base_set_archive_folders_and_legacy_names(self):
+        def make(i, sid, name, number):
+            return dict(card(i,sid),provider_id="pk_"+f"{i:064x}",
+                        set_name={"22873":"SV01: Scarlet & Violet Base Set",
+                                  "2585":"SWSH01: Sword & Shield Base Set"}[sid],
+                        card_name=name,card_number=number)
+        rows = [make(1,"22873","Pineco","001/198"),
+                make(2,"22873","Poke Ball","185/198"),
+                make(3,"2585","Vulpix","022/202"),
+                make(4,"2585","Pokemon Center Lady","176/202"),
+                make(5,"2585","Stamped Zacian V","211/202"),
+                make(6,"2585","Water Energy",None),
+                make(7,"22873","Scatterbug","008/198")]
+        root="archive/Pokemon TCG/Pokemon TCG/"
+        keys=[root+x for x in (
+            "scarlet-violet/sv1_en_001-1.jpg",
+            "scarlet-violet/sv1_en_185.jpg",
+            "sword-shield/en_US-SWSH1-022-vulpix-1.jpg",
+            "sword-shield/en_US-SWSH1-176-pokemon_center_lady.jpg",
+            "sword-shield/en_US-SWSH1-211-zacian_v-1.jpg",
+            "scarlet-violet-promos/sv1_en_008-1.jpg",
+            "scarlet-violet/sv2_en_008.jpg")]
+        lang={sid:{"language":"eng"} for sid in ("22873","2585")}
+        self.assertEqual(set(hourly.archive_matches(rows,keys,lang)),
+                         {x["provider_id"] for x in rows[:4]})
+        duplicate=root+"sword-shield/en_US-SWSH1-022-vulpix.jpg"
+        self.assertNotIn(rows[2]["provider_id"],
+                         hourly.archive_matches(rows,keys+[duplicate],lang))
+
+    def test_specialty_sets_stay_eligible_but_sort_last(self):
+        groups={"101":3,"2282":1,"22880":1}
+        rows=[dict(card(i,sid),provider_id="pk_"+f"{int(sid)*100+i:064x}",
+                   set_name="Set "+sid) for sid,n in groups.items() for i in range(1,n+1)]
+        tables={
+            "cv_admin_set_languages":[dict(set_id=sid,language="eng",expected_card_count=n)
+                                       for sid,n in groups.items()],
+            "cv_admin_pokewallet_catalog":rows,
+            "cv_admin_image_reviews":[],
+            "cv_admin_image_import_priority":[{"set_id":"2282"}],
+        }
+        with patch.dict(os.environ, {"CARDVECTOR_IMAGE_PRIORITY_SET":"22880"}), \
+             patch.object(hourly,"records",side_effect=lambda table,*a,**kw: tables[table]):
+            self.assertEqual([s["set_id"] for s in hourly.eligible_sets({})],
+                             ["101","2282","22880"])
+
     def test_hourly_runner_stops_at_provider_quota(self):
         secrets={name:"dummy" for name in
                  ("SUPABASE_SERVICE_ROLE_KEY","POKEWALLET_API_KEY",
