@@ -8,7 +8,7 @@ test('Image Review JS parses and successful bulk approvals load next pending bat
  assert.ok(script);
  assert.doesNotThrow(()=>new vm.Script(script));
  const start=script.indexOf('async function approveBulkSelected()');
- const end=script.indexOf('async function loadArchive()',start);
+ const end=script.indexOf('function loadArchive()',start);
  const code=script.slice(start,end);
  assert.ok(start>=0&&end>start);
  assert.match(code,/if\(approved&&\["uploaded","pending","missing","needs_review"\]\.includes\(\$\("filter"\)\.value\)\)/);
@@ -18,7 +18,7 @@ test('Image Review JS parses and successful bulk approvals load next pending bat
 });
 test('Bulk workflow guards saves and confirms catalog sync',()=>{
  const start=script.indexOf('async function approveBulkSelected()');
- const end=script.indexOf('async function loadArchive()',start);
+ const end=script.indexOf('function loadArchive()',start);
  const code=script.slice(start,end);
  assert.match(code,/if\(selected\.length!==bulkSelected\.size\)/);
  assert.match(code,/eq\("review_status","pending_review"\)/);
@@ -53,4 +53,42 @@ test('set menu distinguishes matched, ready and unstaged, and updates after appr
  ctx.draw("2848");
  assert.equal(nodes.set.value,"2848");
  assert.deepEqual(counts(),[["162","Matched"],["0","Ready to review"],["75","No image staged"]]);
+});
+
+test('one catalog query loads each numbered page with exact review identities',async()=>{
+ const from=script.indexOf('function reviewForCard('),to=script.indexOf('async function authorized()',from);
+ const nodes=Object.fromEntries(['set','filter','cards','counts','set-note','previous','next'].map(k=>[k,{value:'',replaceChildren(){}}]));
+ nodes.set.value='2807';nodes.filter.value='uploaded';
+ const rows=Array.from({length:235},(_,i)=>({provider_id:'id'+i,card_number:String(235-i)+'/198',
+  image_status:i<2?'matched':'pending',cv_admin_image_reviews:{review_status:'pending_review',candidate_path:'r2/'+i+'.jpg'}}));
+ let calls=0;
+ const q={select(v){assert.match(v,/cv_admin_image_reviews\(review_status,candidate_path,notes\)/);return this;},
+  eq(){return this;},order(){return this;},range(){return Promise.resolve({data:rows,error:null});}};
+ const ctx={refreshEpoch:0,records:[],hasMore:false,decisions:new Map(),bulkSelected:new Set(),page:0,PAGE:60,
+  $:id=>nodes[id],numericCardOrder:(a,b)=>parseInt(a.card_number)-parseInt(b.card_number),
+  stagedReview:r=>r?.review_status==='pending_review'&&!!r.candidate_path,
+  renderSetProgress(){},updateBulkControls(){},render(){},
+  db:{from(table){calls++;assert.equal(table,'cv_admin_pokewallet_catalog');return q;}}};
+ vm.runInNewContext(script.slice(from,to)+'this.refresh=refresh;',ctx);
+ await ctx.refresh();
+ assert.equal(calls,1);
+ assert.equal(ctx.records.length,60);
+ assert.equal(ctx.records[0].card_number,'1/198');
+ assert.equal(ctx.decisions.get('id234').candidate_path,'r2/234.jpg');
+ ctx.page=1;
+ await ctx.refresh();
+ assert.equal(calls,2);
+ assert.equal(ctx.records[0].card_number,'61/198');
+ nodes.filter.value='unstaged';
+ await ctx.refresh();
+ assert.equal(ctx.records.length,0);
+});
+
+test('the base view defers advanced candidate searches and duplicate preview loads',()=>{
+ const boot=script.slice(script.indexOf('async function authorized()'),script.indexOf('async function init()'));
+ const detail=script.slice(script.indexOf('function detail('),script.indexOf('function render()'));
+ assert.doesNotMatch(boot,/loadArchive\(/);
+ assert.match(detail,/advanced\.addEventListener\("toggle"[\s\S]*loadArchive\(\)/);
+ assert.match(detail,/if\(savedImage&&!uploadedCandidate\)/);
+ assert.match(script,/rememberApprovedCard\(path,card\)/);
 });

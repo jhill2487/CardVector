@@ -49,4 +49,18 @@ jobs:
           assert len(rows)==3 and all(r.get('cv_admin_pokewallet_catalog',{}).get('set_id') for r in rows)
           print(json.dumps({'status':'verified','linked_pending_rows':len(rows),
                             'example_set_ids':sorted(set(r['cv_admin_pokewallet_catalog']['set_id'] for r in rows))}))
+          first = rows[0]
+          q = urllib.parse.urlencode({
+            'select':'provider_id,cv_admin_image_reviews(review_status,candidate_path,notes)',
+            'provider_id':'eq.'+first['provider_id'],
+          })
+          req=urllib.request.Request('https://iqdpfgpkagjxzedfxrvn.supabase.co/rest/v1/cv_admin_pokewallet_catalog?'+q,
+                                     headers={'apikey':secret,'Authorization':'Bearer '+secret})
+          with urllib.request.urlopen(req,timeout=25) as res:
+            catalog=json.loads(res.read())
+          assert len(catalog)==1 and catalog[0]['provider_id']==first['provider_id']
+          relation=catalog[0]['cv_admin_image_reviews']
+          review=relation[0] if isinstance(relation,list) else relation
+          assert review['review_status']=='pending_review' and review['candidate_path']
+          print('One-query catalog + review relationship verified.')
           PY
