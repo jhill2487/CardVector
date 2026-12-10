@@ -19,6 +19,17 @@ from audit_r2_catalog_matches import (artwork_keys, folder_and_filename, parse_s
     canon_number, set_slugs, slug, KNOWN_FOLDERS, SPECIAL, PRINT_ID)
 
 MAX_REQUESTS_PER_RUN = 100
+# Major expansions first. Keep these eligible when the main queue is clear.
+LOWEST_PRIORITY_SET_IDS = frozenset({"2282", "22880"})  # World Championship Decks, Prize Pack Series
+BASE_SET_ARCHIVE_FOLDERS = {
+    "22873": ("scarlet-violet", "sv1"),
+    "2585": ("sword-shield", "swsh1"),
+}
+# Here the words describe the printed card title, not a finish or stamp.
+BASE_SET_LITERAL_NAMES = {
+    ("22873", "185/198", "poke-ball"),
+    ("2585", "176/202", "pokemon-center-lady"),
+}
 REST_PAGE = 1000
 # These describe artwork rarity in the catalog, not a separate same-number finish.
 # Never strip a stamp, edition, or foil designation.
@@ -87,7 +98,21 @@ def archive_matches(cards, keys, languages):
             if m:
                 direct[m.group(1).lower()].append(path)
         elif source in ("english","set-archive"):
-            parsed=parse_standard_filename(filename)
+            # In this verified SV1 folder, the legacy export adds "-1" to
+            # some standard filenames. Do not strip suffixes across sets.
+            legacy_sv1 = re.fullmatch(r"sv1_en_(\d{3})-1\.jpg", filename, re.I)
+            if source == "english" and slug(folder) == "scarlet-violet" and legacy_sv1:
+                parsed = ("sv1", canon_number(legacy_sv1.group(1)), None)
+            else:
+                if source == "english" and slug(folder) == "sword-shield":
+                    # These three indexed SWSH1 keys have a legacy "-1".
+                    legacy_swsh1 = re.fullmatch(
+                        r"(en_US-SWSH1-(?:022-vulpix|202-team_yell_grunt|211-zacian_v))-1(\.jpg)",
+                        filename, re.I,
+                    )
+                    if legacy_swsh1:
+                        filename = "".join(legacy_swsh1.groups())
+                parsed = parse_standard_filename(filename)
             if parsed:
                 code,number,name=parsed
                 indexed[slug(folder),number].append((canonical_code(code),name,path))
@@ -110,7 +135,7 @@ def archive_matches(cards, keys, languages):
         if (languages.get(sid) or {}).get("language")!="eng":
             continue
         set_name=group[0]["set_name"]
-        known=KNOWN_FOLDERS.get(sid)
+        known=BASE_SET_ARCHIVE_FOLDERS.get(sid) or KNOWN_FOLDERS.get(sid)
         folders={slug(known[0])} if known else {f for f in set_slugs(set_name) if folds[f]=={sid}}
         explicit=re.match(r"^([A-Z]{1,6}\d{1,3}(?:-[0-9]+)?):",set_name,re.I)
         codes={canonical_code(known[1])} if known else ({canonical_code(explicit.group(1))} if explicit else set())
@@ -145,7 +170,9 @@ def archive_matches(cards, keys, languages):
                 covered[pid]=direct[fp][0]
                 continue
             number=canon_number(card.get("card_number"))
-            if not number or number_counts[number]!=1 or SPECIAL.search(card.get("card_name") or ""):
+            name = card.get("card_name") or ""
+            literal_name = (sid, card.get("card_number"), slug(name)) in BASE_SET_LITERAL_NAMES
+            if not number or number_counts[number] != 1 or (SPECIAL.search(name) and not literal_name):
                 continue
             if len(codes)!=1:
                 continue
@@ -280,11 +307,12 @@ def eligible_sets(headers, r2_keys=(), *, stage_archive=False):
         })
     # First close one- and two-image gaps in sets that are otherwise ready,
     # then resume partial imports and use the rest of the quota as before.
-    # Explicit administrative priority still overrides the default order.
+    # Explicit administrative priority applies within each tier.
     preferred = os.environ.get("CARDVECTOR_IMAGE_PRIORITY_SET", "")
     priority_ids={str(x["set_id"]) for x in
                   records("cv_admin_image_import_priority","set_id",headers)}
     result.sort(key=lambda s:(
+        s["set_id"] in LOWEST_PRIORITY_SET_IDS,
         0 if s["set_id"] in priority_ids or (preferred and s["set_id"] == preferred) else 1,
         0 if s["quick_finish"] else 1,
         s["missing"] if s["quick_finish"] else 0,
