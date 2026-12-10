@@ -241,6 +241,37 @@ class HourlyImageTests(unittest.TestCase):
         self.assertNotIn(rows[2]["provider_id"],
                          hourly.archive_matches(rows,keys+[duplicate],lang))
 
+    def test_named_archive_folders_require_exact_embedded_identity(self):
+        def make(i, sid, set_name, card_name, num):
+            return dict(card(i,sid),provider_id="pk_"+f"{i:064x}",
+                        set_name=set_name,card_name=card_name,card_number=num)
+        rows = [
+            make(1,"605","Base Set 2","Abra","065/130"),
+            make(2,"605","Base Set 2","Zapdos","020/130"),
+            make(3,"605","Base Set 2","Alakazam","001/130"),
+            make(4,"1440","Gym Challenge","Blaine's Charizard","002/132"),
+            make(5,"1440","Gym Challenge","Water Energy","132/132"),
+            make(6,"1440","Gym Challenge","Viridian City Gym Stamped","123/132"),
+            make(7,"1397","Aquapolis","Ampharos","001/147"),
+            make(8,"2545","SWSH: Sword & Shield Promo Cards","Grookey","SWSH001"),
+            make(9,"2545","SWSH: Sword & Shield Promo Cards","Scorbunny","SWSH002"),
+        ]
+        root="archive/Pokemon TCG/Pokemon TCG/"
+        keys=[root+x for x in (
+            "base-set-2/abra-base-set-2-b2-65.jpg",
+            "base-set-2/sentret-base-set-2-b2-20.jpg",  # wrong name
+            "base-set-2/b2_en_001.jpg",                  # anonymous
+            "gym-challenge/blaines-charizard-gym-challenge-2.jpg",
+            "gym-challenge/water-energy-gym-heroes-132.jpg", # wrong embedded set
+            "gym-challenge/viridian-city-gym-gym-challenge-123.jpg",
+            "aquapolis/ampharos-aquapolis-aq-1.jpg",
+            "sword-shield-promos/en_US-Promo_SWSH-SWSH001-grookey.jpg",
+            "sword-shield-promos/en_US-Promo_XY-SWSH002-scorbunny.jpg",
+        )]
+        lang={x["set_id"]:{"language":"eng"} for x in rows}
+        self.assertEqual(set(hourly.archive_matches(rows,keys,lang)),
+                         {rows[i]["provider_id"] for i in (0,3,6,7)})
+
     def test_specialty_sets_stay_eligible_but_sort_last(self):
         groups={"101":3,"2282":1,"22880":1}
         rows=[dict(card(i,sid),provider_id="pk_"+f"{int(sid)*100+i:064x}",
