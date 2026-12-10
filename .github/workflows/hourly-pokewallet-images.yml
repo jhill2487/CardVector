@@ -1,20 +1,10 @@
 name: PokéWallet images — hourly R2 importer
 on:
   push:
-    branches: [main]
+    branches: [automation/pokewallet-image-wake]
     paths:
       - '.github/workflows/hourly-pokewallet-images.yml'
-      - 'Tools/run_hourly_pokewallet_images.py'
-      - 'Tools/audit_r2_catalog_matches.py'
-      - 'Tools/import_pokewallet_set_images.py'
-      - 'Tools/autoapprove_pokewallet_set.py'
-      - 'Tools/tests/test_hourly_pokewallet_images.py'
-      - 'Tools/pokewallet_api_budget.py'
-
-  workflow_dispatch:
-  schedule:
-    # Retry late/missed starts; shared reservations still cap total calls per hour.
-    - cron: '7,27,47 * * * *'
+      - '.github/pokewallet-image-wake.txt'
 permissions:
   contents: read
 concurrency:
@@ -22,6 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   import-images:
+    if: github.repository == 'jhill2487/CardVector' && github.ref == 'refs/heads/automation/pokewallet-image-wake'
     # Image imports resumed; existing reviews and approved R2 matches are skipped.
     runs-on: ubuntu-latest
     timeout-minutes: 55
@@ -36,6 +27,10 @@ jobs:
       CARDVECTOR_WAIT_HOURLY_RESET: '0'
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Run the current main importer, never code from the wake branch.
+          ref: main
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
