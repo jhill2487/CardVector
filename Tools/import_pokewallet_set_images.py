@@ -105,12 +105,20 @@ def unprocessed_cards(cards,reviews):
 def path_for(card,ext):
     pid=card["provider_id"]
     number=card["card_number"]
-    if (not VALID_ID.fullmatch(pid) or not isinstance(number,str)
-            or not 1<=len(number)<=40 or not SAFE_NUMBER.fullmatch(number)):
+    if not isinstance(pid,str) or not VALID_ID.fullmatch(pid) or not isinstance(number,str):
+        raise ValueError("Unexpected card identity")
+    # These are printed collector numbers, not filename punctuation. Accept
+    # only the two known Unseen Forces Unown forms and keep their keys distinct.
+    unown_tokens={"!/28":"exclamation-28","?/28":"question-28"}
+    if (SET_ID=="1398" and number in unown_tokens
+            and str(card.get("card_name","")).strip().casefold() in {"unown","unown holo rare"}):
+        safe_number=unown_tokens[number]
+    elif 1<=len(number)<=40 and SAFE_NUMBER.fullmatch(number):
+        safe_number=re.sub(r"[ /-]+","-",number).lower()
+    else:
         raise ValueError("Unexpected card identity")
     # Pokémon promo numbers may be 'SVP 175', 'SVP193', or 'TG01/TG30'.
     # Preserve the original number in the catalog; normalize only the R2 key.
-    safe_number=re.sub(r"[ /-]+","-",number).lower()
     return "pokewallet/"+SET_SLUG+"/"+safe_number+"_"+pid[3:19]+"."+ext
 
 def r2_client():
@@ -192,7 +200,7 @@ def run(limit=1,delay=5.0,provider_id=None,before_request=None,*,require_staff=T
             raise RuntimeError("R2 object-list preflight failed to connect to the S3 endpoint") from None
         raise RuntimeError("R2 object-list preflight encountered "+type(exc).__name__) from None
     counts={"available":0,"unavailable":0,"rate_limited":0,
-            "skipped":0,"uploaded":0,"errors":0}
+            "skipped":0,"uploaded":0,"errors":0,"identity_skipped":0}
     attempts=0
     budget_exhausted=False
     quota_remaining=None
@@ -217,8 +225,16 @@ def run(limit=1,delay=5.0,provider_id=None,before_request=None,*,require_staff=T
                     break
         probe_after_wait=False
         pid=card["provider_id"]
-        if not VALID_ID.fullmatch(pid):
-            counts["errors"]+=1
+        try:
+            # Use the same validation as uploads and auto-approval, before
+            # reserving quota or fetching anything. Only the extension comes later.
+            checked_path=path_for(card,"jpg")
+        except ValueError:
+            counts["identity_skipped"]+=1
+            print("Card image left unstaged for identity review: "+json.dumps({
+                "set_id":SET_ID,"card_name":str(card.get("card_name",""))[:120],
+                "card_number":str(card.get("card_number",""))[:80],
+            }),flush=True)
             continue
         # Atomically reserve one of today's shared API requests first.
         # If denied, no external PokéWallet request is made.
@@ -259,7 +275,7 @@ def run(limit=1,delay=5.0,provider_id=None,before_request=None,*,require_staff=T
             counts["errors"]+=1
             print("Image invalid/unavailable for card "+card["card_number"]+": "+str(type(exc).__name__))
             continue
-        path=path_for(card,ext)
+        path=checked_path.rsplit(".",1)[0]+"."+ext
         object_key="archive/"+path
         # Do not overwrite anything already in R2, including other source images.
         try:

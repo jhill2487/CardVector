@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import unittest
@@ -149,6 +150,57 @@ class HourlyImageTests(unittest.TestCase):
                     importer.path_for({"provider_id":pid,"card_number":raw},"jpg")
         finally:
             importer.SET_SLUG=old_slug
+
+    def test_only_known_unseen_forces_unown_punctuation_maps_to_safe_keys(self):
+        importer=hourly.importer
+        pid="pk_"+"a"*64
+        with patch.object(importer,"SET_ID","1398"), patch.object(importer,"SET_SLUG","unseen-forces"):
+            for number,name,key in [("!/28","Unown Holo Rare","exclamation-28"),
+                                    ("?/28","Unown","question-28")]:
+                actual=importer.path_for(dict(provider_id=pid,card_name=name,card_number=number),"jpg")
+                self.assertEqual(actual,"pokewallet/unseen-forces/"+key+"_"+"a"*16+".jpg")
+                r2=MagicMock()
+                r2.head_object.return_value=dict(Metadata={"source":"pokewallet","set-id":"1398"},
+                                                 ContentLength=300,ContentType="image/jpeg")
+                self.assertEqual(hourly.approval.verify_candidate(
+                    dict(provider_id=pid,card_name=name,card_number=number),
+                    dict(candidate_path=actual),r2,"test-images","1398"),actual)
+            with self.assertRaises(ValueError):
+                importer.path_for(dict(provider_id=pid,card_name="Different card",card_number="!/28"),"jpg")
+        with patch.object(importer,"SET_ID","7777"), self.assertRaises(ValueError):
+            importer.path_for(dict(provider_id=pid,card_name="Unown",card_number="!/28"),"jpg")
+
+    def test_bad_identity_does_not_spend_quota_or_block_following_card(self):
+        importer=hourly.importer
+        unsafe=dict(card(1,"1398"),card_number="../unexpected")
+        safe=card(2,"1398")
+        reserve=MagicMock(return_value=True)
+        response=MagicMock()
+        response.__enter__.return_value.headers={
+            "X-RateLimit-Remaining-Day":"999","X-RateLimit-Remaining-Hour":"99"}
+        response.__enter__.return_value.read.return_value=bytes.fromhex("ffd8ff")+b"x"*300+bytes.fromhex("ffd9")
+        client=MagicMock()
+        def insert(url,headers,*,method,payload):
+            self.assertEqual(method,"POST")
+            self.assertEqual(payload[0]["provider_id"],safe["provider_id"])
+            self.assertEqual(payload[0]["review_status"],"pending_review")
+            return json.dumps(payload).encode()
+        with patch.object(importer,"SET_ID","1398"), patch.object(importer,"SET_SLUG","unseen-forces"), \
+             patch.dict(os.environ,{"R2_BUCKET":"test-images","R2_ACCOUNT_ID":"a"*32,"POKEWALLET_API_KEY":"mock",
+                                  "SUPABASE_SERVICE_ROLE_KEY":"mock","R2_ACCESS_KEY_ID":"mock","R2_SECRET_ACCESS_KEY":"mock"}), \
+             patch.object(importer,"db_headers",return_value={}), \
+             patch.object(importer,"rows",return_value=[unsafe,safe]), \
+             patch.object(importer,"existing_reviews",return_value={}), \
+             patch.object(importer,"r2_client",return_value=client), \
+             patch.object(importer.urllib.request,"urlopen",return_value=response) as fetch, \
+             patch.object(importer,"request",side_effect=insert):
+            result=importer.run(limit=2,delay=0,before_request=reserve)
+        reserve.assert_called_once()
+        fetch.assert_called_once()
+        self.assertIn(safe["provider_id"],fetch.call_args.args[0].full_url)
+        self.assertEqual(result["counts"]["identity_skipped"],1)
+        self.assertEqual(result["counts"]["uploaded"],1)
+        self.assertEqual(result["remaining_unstaged"],1)
 
     def test_uses_only_complete_english_metadata_and_preserves_approvals(self):
         cards = [card(1,"23529"),card(2,"23529"),card(3,"23529","matched","Pokemon TCG/other/3.jpg"),

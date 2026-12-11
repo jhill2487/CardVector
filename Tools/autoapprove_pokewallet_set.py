@@ -17,7 +17,7 @@ DB = importer.DB
 REVIEW = "cv_admin_image_reviews"
 CATALOG = "cv_admin_pokewallet_catalog"
 SAFE_SET = re.compile(r"^[0-9]{2,8}$")
-SAFE_PATH = re.compile(r"^pokewallet/([a-z0-9]+(?:-[a-z0-9]+)*)/([0-9]{1,3}(?:-[0-9]{1,3})?|[RGB]-RGB)_([a-f0-9]{16})\.(jpg|jpeg|png|webp)$", re.I)
+SAFE_PATH = re.compile(r"^pokewallet/([a-z0-9]+(?:-[a-z0-9]+)*)/([0-9]{1,3}(?:-[0-9]{1,3})?|[RGB]-RGB|(?:exclamation|question)-28)_([a-f0-9]{16})\.(jpg|jpeg|png|webp)$", re.I)
 
 
 def get(url, headers):
