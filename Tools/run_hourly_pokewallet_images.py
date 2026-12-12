@@ -238,8 +238,11 @@ def archive_matches(cards, keys, languages):
                 if (languages.get(parent_id) or {}).get("language")=="eng":
                     parent_folders={f for f in set_slugs(groups[parent_id][0]["set_name"])
                                     if folds[f]=={parent_id}}
-        number_counts=collections.Counter(canon_number(c.get("card_number")) for c in group)
+        number_counts=collections.Counter(canon_number(c.get("card_number")) for c in group
+                                          if not importer.is_multi_card_listing(c))
         for card in group:
+            if importer.is_multi_card_listing(card):
+                continue
             pid=card["provider_id"]
             fp=pid[3:19].lower()
             if owners[fp]==1 and len(direct[fp])==1:
@@ -347,7 +350,10 @@ def eligible_sets(headers, r2_keys=(), *, stage_archive=False):
         # Never claim a set complete while its card identities may be missing.
         if expected is None or int(expected) != len(group):
             continue
-        if not all(c.get("card_name") and c.get("card_number") for c in group):
+        # Keep the full catalog count check above, but exclude positively
+        # identified multi-card listings from single-card image work.
+        group=[c for c in group if not importer.is_multi_card_listing(c)]
+        if not group or not all(c.get("card_name") and c.get("card_number") for c in group):
             continue
         unstaged = importer.unprocessed_cards(group, reviews)
         covered_ids=[c['provider_id'] for c in unstaged if c['provider_id'] in covered]

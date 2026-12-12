@@ -17,6 +17,37 @@ def card(num, set_id, status="missing", path=None):
 
 
 class HourlyImageTests(unittest.TestCase):
+    def test_numberless_v_union_bundles_do_not_block_single_card_imports(self):
+        single=dict(card(1,"2545"),card_name="Gengar SWSH241 Prerelease Staff",
+                    card_number="SWSH241")
+        piece=dict(card(2,"2545"),card_name="Morpeko V Union SWSH218",
+                   card_number="SWSH218")
+        blank_bundle=dict(card(3,"2545"),card_name="Greninja V UNION Set of 4",
+                          card_number=None)
+        numbered_bundle=dict(card(4,"2545"),card_name="Morpeko V Union Set of 4",
+                             card_number="SWSH218")
+        unknown=dict(card(5,"2545"),card_name="Unnumbered single",card_number=None)
+        rows=[single,piece,blank_bundle,numbered_bundle]
+        sources={"cv_admin_set_languages":[dict(set_id="2545",language="eng",expected_card_count=4)],
+                 "cv_admin_pokewallet_catalog":rows,
+                 "cv_admin_image_reviews":[],
+                 "cv_admin_image_import_priority":[]}
+        self.assertEqual(hourly.importer.unprocessed_cards(rows,{}),[single,piece])
+        with patch.object(hourly,"records",side_effect=lambda table,*a,**kw:sources[table]):
+            result=hourly.eligible_sets({})
+            self.assertEqual([(s["set_id"],s["count"],s["missing"]) for s in result],
+                             [("2545",2,2)])
+            rows[-1]=unknown
+            self.assertEqual(hourly.eligible_sets({}),[])
+
+    def test_staff_metadata_alone_never_autoapproves(self):
+        r2=MagicMock()
+        staff=dict(card(1,"2545"),card_name="Gengar SWSH241 Prerelease STAFF",
+                   card_number="SWSH241")
+        with self.assertRaisesRegex(ValueError,"Staff stamp requires independent image verification"):
+            hourly.approval.verify_candidate(staff,{},r2,"bucket","2545")
+        r2.head_object.assert_not_called()
+
     def test_r2_skip_uses_exact_id_or_set_identity_and_keeps_foreign_code(self):
         rows=[dict(card(1,"23600"),provider_id="pk_"+"a"*64,card_name="Pikachu",
                    set_name="SWSH08: Fusion Strike"),
