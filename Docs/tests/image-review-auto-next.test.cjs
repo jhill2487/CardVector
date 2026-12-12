@@ -92,3 +92,38 @@ test('the base view defers advanced candidate searches and duplicate preview loa
  assert.match(detail,/if\(savedImage&&!uploadedCandidate\)/);
  assert.match(script,/rememberApprovedCard\(path,card\)/);
 });
+
+test('Review later moves an exact staged candidate both ways without replacing notes or its path',async()=>{
+ const a=script.indexOf('async function moveReviewCandidate('),b=script.indexOf('function detail(',a);
+ const fixture={provider_id:'card-a',review_status:'pending_review',candidate_path:'set/0001.jpg',notes:'preserve'};
+ const card={provider_id:'card-a',image_status:'pending',image_path:null};
+ let filters,updates,stale=false;
+ const db={auth:{getUser:async()=>({data:{user:{id:'admin'}}})},from(table){
+  assert.equal(table,'cv_admin_image_reviews');
+  return {update(payload){updates=payload;filters={};return this;},
+   eq(key,value){filters[key]=value;return this;},
+   select(){return Promise.resolve({data:stale?[]:[{...fixture,review_status:updates.review_status}]});}};
+ }};
+ const ctx={db};
+ vm.runInNewContext(script.slice(a,b)+'this.move=moveReviewCandidate;',ctx);
+ const deferred=await ctx.move(card,fixture,'deferred');
+ assert.equal(deferred.review_status,'deferred');
+ assert.deepEqual(filters,{provider_id:'card-a',review_status:'pending_review',candidate_path:'set/0001.jpg'});
+ assert.deepEqual(Object.keys(updates).sort(),['review_status','reviewed_at','reviewed_by']);
+ assert.equal(deferred.notes,'preserve');
+ const queued=await ctx.move(card,deferred,'pending_review');
+ assert.equal(queued.review_status,'pending_review');
+ assert.equal(filters.review_status,'deferred');
+ stale=true;
+ await assert.rejects(ctx.move(card,fixture,'deferred'),/changed before/);
+ await assert.rejects(ctx.move({...card,image_path:'approved.jpg'},fixture,'deferred'),/expected queue/);
+});
+
+test('a deferred image is not counted as ready or unstaged',()=>{
+ const a=script.indexOf('function stagedReview('),b=script.indexOf('async function reloadReviewSets()',a);
+ const set={imported_cards:4,matched_cards:1,staged_count:2,deferred_count:1};
+ const ctx={};
+ vm.runInNewContext(script.slice(a,b)+'this.progress=setProgress;this.ready=stagedReview;',ctx);
+ assert.equal(ctx.ready({review_status:'deferred',candidate_path:'a.jpg'}),false);
+ assert.deepEqual({...ctx.progress(set)},{total:4,matched:1,remaining:3,ready:2,deferred:1,unstaged:0});
+});
