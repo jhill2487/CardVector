@@ -67,7 +67,7 @@ button.secondary{background:#2f4a63;color:#f1f7fc}button:disabled{opacity:.5;cur
 }
 </style></head>
 <body><header><a href="/"><img src="/assets/cardvector-twin-arrow.svg" alt="CardVector"></a><a href="/status/">Development Dashboard</a></header>
-<main><div class="eyebrow">CARDVECTOR · ADMINISTRATION</div><h1>Image Review</h1><p class="note" id="build-version">Review build 187 · faster card loading</p>
+<main><div class="eyebrow">CARDVECTOR · ADMINISTRATION</div><h1>Image Review</h1><p class="note" id="build-version">Review build 192 · Review later</p>
 <p class="muted">See what is ready to review and what still needs an image staged.</p>
 <section id="access" class="panel"><h2>Administrator sign-in</h2><p id="access-message" role="status">Checking administrator session…</p>
 <form id="admin-login" hidden><label for="admin-email">Email</label><input id="admin-email" type="email" required autocomplete="username" value="jhill2487@gmail.com">
@@ -75,7 +75,7 @@ button.secondary{background:#2f4a63;color:#f1f7fc}button:disabled{opacity:.5;cur
 <button type="submit" id="admin-submit">Sign in</button></form></section>
 <div id="private"><section class="panel">
 <div class="toolbar"><div class="control"><label for="set">English set</label><select id="set"><option value="">Loading sets…</option></select></div>
-<div class="control"><label for="filter">Review status</label><select id="filter"><option value="uploaded">Ready to review</option><option value="unstaged">No image staged</option><option value="pending">Pending images</option><option value="missing">Missing images</option><option value="needs_review">Ambiguous images</option><option value="matched">Existing exact matches</option><option value="resolved">Reviewed decisions</option><option value="all">All imported cards</option></select></div>
+<div class="control"><label for="filter">Review status</label><select id="filter"><option value="uploaded">Ready to review</option><option value="deferred">Review later</option><option value="unstaged">No image staged</option><option value="pending">Pending images</option><option value="missing">Missing images</option><option value="needs_review">Ambiguous images</option><option value="matched">Existing exact matches</option><option value="resolved">Reviewed decisions</option><option value="all">All imported cards</option></select></div>
 <div class="control" style="flex:0 1 140px"><label for="page-size">Cards per page</label><select id="page-size"><option value="30">30</option><option value="60" selected>60</option><option value="100">100</option></select></div>
 <button id="refresh" type="button" class="secondary">Refresh</button></div>
 <label class="set-scope"><input id="all-sets" type="checkbox"> Show all imported English sets</label>
@@ -88,7 +88,7 @@ button.secondary{background:#2f4a63;color:#f1f7fc}button:disabled{opacity:.5;cur
 <div id="cards"></div>
 <div id="pager"><button id="previous" type="button" class="secondary" disabled>Previous</button><span id="page-label"></span><button id="next" type="button" class="secondary" disabled>Next</button></div>
 </section>
-<details class="panel"><summary>How approvals work</summary><p class="note">Enter or inspect a candidate path only when it points to a card image already in CardVector's Cloudflare R2 archive. Use Preview before approving. You can mark a card for later review, reject an incorrect candidate, or keep it missing. Approvals are recorded in the private review table and synchronized to the private catalog. No public search change occurs. For entire missing sets, use external sources to research artwork and licensing rather than approving cards without verifying identity and finish.</p></details>
+<details class="panel"><summary>How approvals work</summary><p class="note">Enter or inspect a candidate path only when it points to a card image already in CardVector's Cloudflare R2 archive. Use Preview before approving. Review later moves a staged image out of the active queue without approving or rejecting it. Find it under Review status → Review later, then use Return to ready queue when you want to review it. Approvals are recorded in the private review table and synchronized to the private catalog. No public search change occurs. For entire missing sets, use external sources to research artwork and licensing rather than approving cards without verifying identity and finish.</p></details>
 </div><p id="notice" role="status" aria-live="polite"></p>
 <dialog id="image-zoom" aria-label="Inspect card image">
  <div class="zoom-controls"><strong id="zoom-title">Inspect card image</strong>
@@ -383,6 +383,25 @@ function eligibleStagedCard(card,review){
  if(!candidateUrl(path))return false;
  return !claimedByDifferentSet(path,card.set_id,card.card_number);
 }
+async function moveReviewCandidate(card,review,next){
+ const expected=next==="deferred"?"pending_review":"deferred";
+ if(card.image_status==="matched"||card.image_path||review?.review_status!==expected||!review?.candidate_path){
+  throw Error("This image is no longer in the expected queue. Refresh and try again.");
+ }
+ const {data:session,error:authError}=await db.auth.getUser();
+ if(authError||!session?.user)throw Error("Your session expired. Sign in again.");
+ // Change only the queue, preserving the exact candidate and its notes.
+ const record={review_status:next,reviewed_by:session.user.id,reviewed_at:new Date().toISOString()};
+ const {data,error}=await db.from("cv_admin_image_reviews").update(record)
+  .eq("provider_id",card.provider_id).eq("review_status",expected)
+  .eq("candidate_path",review.candidate_path).select("provider_id,review_status,candidate_path,notes");
+ if(error)throw error;
+ if(data?.length!==1||data[0].provider_id!==card.provider_id||
+    data[0].review_status!==next||data[0].candidate_path!==review.candidate_path){
+  throw Error("This image changed before it could be saved. Refresh and try again.");
+ }
+ return data[0];
+}
 function detail(card,review){
  const box=element("article","review-card");
  box.dataset.providerId=card.provider_id;
@@ -390,7 +409,7 @@ function detail(card,review){
  const body=element("div");
  const heading=element("div","cardname",card.card_name+" — "+card.card_number);
  const state=review?.review_status||card.image_status;
- const status=element("span","tag",({pending_review:"Needs review",keep_missing:"Missing",approved:"Approved",matched:"Matched",rejected:"Awaiting replacement",missing:"Missing"})[state]||String(state).replaceAll("_"," "));
+ const status=element("span","tag",({pending_review:"Needs review",deferred:"Review later",keep_missing:"Missing",approved:"Approved",matched:"Matched",rejected:"Awaiting replacement",missing:"Missing"})[state]||String(state).replaceAll("_"," "));
  heading.append(status);
  const meta=element("div","metadata",card.set_name);
  body.append(heading,meta);
@@ -482,7 +501,40 @@ function detail(card,review){
  suggestions.style.cssText="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0";
  const notes=element("textarea");notes.rows=2;notes.maxLength=2000;notes.placeholder="Review notes or reason for rejection";notes.value=review?.notes||"";notes.setAttribute("aria-label","Review notes for "+card.card_name);
  const actions=element("div","actions");
- const statuses=[["approved","Approve image"],["rejected","Reject"],["keep_missing","No image"],["pending_review","Review later"]];
+ if(stagedReview(review)||review?.review_status==="deferred"){
+  const defer=review.review_status!=="deferred";
+  const move=element("button","secondary",defer?"Review later":"Return to ready queue");
+  move.type="button";
+  move.addEventListener("click",async()=>{
+   const tick=refreshEpoch;
+   for(const child of actions.querySelectorAll("button"))child.disabled=true;
+   cardMessage(defer?"Saving for later…":"Returning to ready queue…");
+   try{
+    const record=await moveReviewCandidate(card,review,defer?"deferred":"pending_review");
+    const message=defer?"Saved for later: "+card.card_name+". Find it under Review status → Review later.":
+     "Returned to the ready queue: "+card.card_name+".";
+    if(tick===refreshEpoch){
+     updateSetProgress(card,review,record,false);
+     decisions.set(card.provider_id,record);
+     bulkSelected.delete(card.provider_id);
+     const filter=$("filter").value;
+     if((defer&&!["all","resolved"].includes(filter))||(!defer&&filter==="deferred")){
+      records=records.filter(item=>item.provider_id!==card.provider_id);
+      box.remove();
+      if(!records.length){page=0;await refresh();}
+      else $("counts").textContent=records.length+" cards remaining on this page.";
+     }else if(box.isConnected){
+      box.replaceWith(detail(card,record));
+     }
+     updateBulkControls();
+    }
+    notice(message);
+   }catch(error){cardMessage("Unable to move this image: "+error.message,true);}
+   finally{for(const child of actions.querySelectorAll("button"))child.disabled=false;}
+  });
+  actions.append(move);
+ }
+ const statuses=review?.review_status==="deferred"?[]:[["approved","Approve image"],["rejected","Reject"],["keep_missing","No image"]];
  for(const [value,title] of statuses){
   const button=element("button",value==="approved"?"":"secondary",title);button.type="button";
   button.addEventListener("click",async()=>{
@@ -501,9 +553,13 @@ function detail(card,review){
    const session=await db.auth.getUser();
    if(session.error||!session.data.user){notice("Your session expired. Sign in again.",true);for(const child of actions.querySelectorAll("button"))child.disabled=false;return;}
    const record={provider_id:card.provider_id,review_status:value,candidate_path:url?path:null,notes:notes.value.slice(0,2000),reviewed_by:session.data.user.id,reviewed_at:new Date().toISOString()};
-   const {error}=await db.from("cv_admin_image_reviews").upsert(record,{onConflict:"provider_id"});
+   const reviews=db.from("cv_admin_image_reviews");
+   const {data:saved,error}=staged?await reviews.update(record)
+    .eq("provider_id",card.provider_id).eq("review_status","pending_review")
+    .eq("candidate_path",review.candidate_path).select("provider_id"):
+    await reviews.upsert(record,{onConflict:"provider_id"});
    for(const child of actions.querySelectorAll("button"))child.disabled=false;
-   if(error){cardMessage("Unable to save review: "+error.message,true);return;}
+   if(error||(staged&&saved?.length!==1)){cardMessage("Unable to save review: "+(error?.message||"this image changed. Refresh and try again."),true);return;}
    const previousReview=decisions.get(card.provider_id);
    decisions.set(card.provider_id,record);
    if(value==="approved"){
@@ -592,6 +648,7 @@ function detail(card,review){
     .catch(()=>{if(box.isConnected)externalDetails.textContent="External references could not load.";});
  });
  if(uploadedCandidate)selectedLabel.textContent="R2 candidate ready for review.";
+ if(review?.review_status==="deferred")selectedLabel.textContent="Saved for later. This image won’t be automatically approved.";
  form.append(selectedLabel,actions,advanced);
  body.append(form);
  if(card.set_name==="Delta Reign"){
@@ -1085,23 +1142,24 @@ function setProgress(set){
  const matched=Math.min(total,Math.max(0,Number(set.matched_cards)||0));
  const remaining=total-matched;
  const ready=Math.min(remaining,Math.max(0,Number(set.staged_count)||0));
- return {total,matched,remaining,ready,unstaged:remaining-ready};
+ const deferred=Math.min(remaining-ready,Math.max(0,Number(set.deferred_count)||0));
+ return {total,matched,remaining,ready,deferred,unstaged:remaining-ready-deferred};
 }
 function renderSetProgress(){
  const target=$("set-progress"),set=sets.find(s=>String(s.set_id)===$("set").value);
  target.replaceChildren();
  if(!set)return;
- const {matched,total,remaining,ready,unstaged}=setProgress(set);
+ const {matched,total,remaining,ready,deferred,unstaged}=setProgress(set);
  target.append(element("p","summary",remaining===0?"All "+total+" imported cards have matched images.":remaining+" of "+total+" imported cards still need a matched image."));
  const tiles=element("div","progress-grid");
- for(const [count,label] of [[matched,"Matched"],[ready,"Ready to review"],[unstaged,"No image staged"]]){
+ for(const [count,label] of [[matched,"Matched"],[ready,"Ready to review"],...(deferred?[[deferred,"Review later"]]:[]),[unstaged,"No image staged"]]){
   const tile=element("div");tile.append(element("strong",null,String(count)),element("span",null,label));tiles.append(tile);
  }
  target.append(tiles);
 }
 function setOptionLabel(set){
- const {ready,remaining}=setProgress(set);
- return set.set_name+" ("+ready+" ready · "+remaining+" left)";
+ const {ready,deferred,remaining}=setProgress(set);
+ return set.set_name+" ("+ready+" ready · "+(deferred?deferred+" later · ":"")+remaining+" left)";
 }
 function updateSetProgress(card,before,after,willBeMatched){
  const set=sets.find(s=>String(s.set_id)===String(card.set_id));
@@ -1109,29 +1167,32 @@ function updateSetProgress(card,before,after,willBeMatched){
  const wasMatched=card.image_status==="matched";
  set.matched_cards=(Number(set.matched_cards)||0)+Number(willBeMatched)-Number(wasMatched);
  set.staged_count=(Number(set.staged_count)||0)+Number(!willBeMatched&&stagedReview(after))-Number(!wasMatched&&stagedReview(before));
+ const deferred=review=>review?.review_status==="deferred"&&Boolean(review.candidate_path);
+ set.deferred_count=(Number(set.deferred_count)||0)+Number(!willBeMatched&&deferred(after))-Number(!wasMatched&&deferred(before));
  const option=Array.from($("set").options).find(o=>o.value===String(set.set_id));
  if(option)option.textContent=setOptionLabel(set);
  renderSetProgress();
 }
 async function stagedReviewSetCounts(){
- const bySet=new Map();
+ const readyBySet=new Map(),deferredBySet=new Map();
  await scanReviewPages(()=>db.from("cv_admin_image_reviews")
-  .select("provider_id,cv_admin_pokewallet_catalog!inner(set_id,image_status)")
-  .eq("review_status","pending_review").not("candidate_path","is",null)
+  .select("provider_id,review_status,cv_admin_pokewallet_catalog!inner(set_id,image_status)")
+  .in("review_status",["pending_review","deferred"]).not("candidate_path","is",null)
   .neq("cv_admin_pokewallet_catalog.image_status","matched")
   .order("provider_id",{ascending:true}),row=>{
   const relation=row.cv_admin_pokewallet_catalog;
   const card=Array.isArray(relation)?relation[0]:relation;
   if(card?.set_id!=null){
    const setId=String(card.set_id);
-   bySet.set(setId,(bySet.get(setId)||0)+1);
+   const counts=row.review_status==="deferred"?deferredBySet:readyBySet;
+   counts.set(setId,(counts.get(setId)||0)+1);
   }
  });
- return bySet;
+ return {readyBySet,deferredBySet};
 }
 function renderSetOptions(previous=$("set").value,keepCurrent=true){
  const select=$("set"),showAll=$("all-sets").checked;
- const visible=sets.filter(s=>showAll||setProgress(s).ready>0||(keepCurrent&&String(s.set_id)===previous));
+ const visible=sets.filter(s=>showAll||setProgress(s).ready>0||setProgress(s).deferred>0||(keepCurrent&&String(s.set_id)===previous));
  select.replaceChildren();
  for(const s of visible){
   const option=document.createElement("option");
@@ -1151,7 +1212,7 @@ async function getSets(){
   stagedReviewSetCounts()
  ]);
  if(error)throw error;
- sets=(data||[]).map(s=>({...s,staged_count:stagedCounts.get(String(s.set_id))||0}))
+ sets=(data||[]).map(s=>({...s,staged_count:stagedCounts.readyBySet.get(String(s.set_id))||0,deferred_count:stagedCounts.deferredBySet.get(String(s.set_id))||0}))
   .sort((a,b)=>setProgress(b).ready-setProgress(a).ready||a.set_name.localeCompare(b.set_name));
  renderSetOptions();
 }
@@ -1192,8 +1253,17 @@ async function refresh(){
   if(!data||data.length<1000)break;
  }
  let sorted=allCards;
- if(filter==="uploaded"||filter==="unstaged"){
-  sorted=allCards.filter(c=>c.image_status!=="matched"&&(stagedReview(reviewForCard(c))===(filter==="uploaded")));
+ if(filter==="uploaded"||filter==="unstaged"||filter==="deferred"){
+  sorted=allCards.filter(c=>{
+   if(c.image_status==="matched")return false;
+   const review=reviewForCard(c);
+   const deferred=review?.review_status==="deferred";
+   if(filter==="deferred")return deferred;
+   if(filter==="uploaded")return stagedReview(review);
+   return !deferred&&!stagedReview(review);
+  });
+ }else if(!["all","resolved","matched"].includes(filter)){
+  sorted=allCards.filter(c=>reviewForCard(c)?.review_status!=="deferred");
  }
  sorted.sort(numericCardOrder);
  if(page*PAGE>=sorted.length&&page>0)page=Math.max(0,Math.ceil(sorted.length/PAGE)-1);
