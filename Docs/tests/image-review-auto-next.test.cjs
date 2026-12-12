@@ -62,7 +62,7 @@ test('one catalog query loads each numbered page with exact review identities',a
  const rows=Array.from({length:235},(_,i)=>({provider_id:'id'+i,card_number:String(235-i)+'/198',
   image_status:i<2?'matched':'pending',cv_admin_image_reviews:{review_status:'pending_review',candidate_path:'r2/'+i+'.jpg'}}));
  let calls=0;
- const q={select(v){assert.match(v,/cv_admin_image_reviews\(review_status,candidate_path,notes\)/);return this;},
+ const q={select(v){assert.match(v,/cv_admin_image_reviews\(review_status,candidate_path,notes,verification_note\)/);return this;},
   eq(){return this;},order(){return this;},range(){return Promise.resolve({data:rows,error:null});}};
  const ctx={crossSet:false,refreshEpoch:0,records:[],hasMore:false,decisions:new Map(),bulkSelected:new Set(),page:0,PAGE:60,
   $:id=>nodes[id],numericCardOrder:(a,b)=>parseInt(a.card_number)-parseInt(b.card_number),
@@ -94,7 +94,7 @@ test('the base view defers advanced candidate searches and duplicate preview loa
 });
 
 test('Review later moves an exact staged candidate both ways without replacing notes or its path',async()=>{
- const a=script.indexOf('async function moveReviewCandidate('),b=script.indexOf('function detail(',a);
+ const a=script.indexOf('const VERIFY_NOTE_MAX='),b=script.indexOf('function detail(',a);
  const fixture={provider_id:'card-a',review_status:'pending_review',candidate_path:'set/0001.jpg',notes:'preserve'};
  const card={provider_id:'card-a',image_status:'pending',image_path:null};
  let filters,updates,stale=false;
@@ -102,7 +102,7 @@ test('Review later moves an exact staged candidate both ways without replacing n
   assert.equal(table,'cv_admin_image_reviews');
   return {update(payload){updates=payload;filters={};return this;},
    eq(key,value){filters[key]=value;return this;},
-   select(){return Promise.resolve({data:stale?[]:[{...fixture,review_status:updates.review_status}]});}};
+   select(){return Promise.resolve({data:stale?[]:[{...fixture,review_status:updates.review_status??filters.review_status,verification_note:updates.verification_note??null}]});}};
  }};
  const ctx={db};
  vm.runInNewContext(script.slice(a,b)+'this.move=moveReviewCandidate;',ctx);
@@ -114,6 +114,12 @@ test('Review later moves an exact staged candidate both ways without replacing n
  const queued=await ctx.move(card,deferred,'pending_review');
  assert.equal(queued.review_status,'pending_review');
  assert.equal(filters.review_status,'deferred');
+ const noted=await ctx.move(card,deferred,null,' Check the STAFF stamp. ');
+ assert.equal(noted.review_status,'deferred');
+ assert.deepEqual(Object.keys(updates).sort(),['reviewed_at','reviewed_by','verification_note']);
+ assert.equal(noted.verification_note,'Check the STAFF stamp.');
+ assert.equal((await ctx.move(card,fixture,'deferred','  ')).verification_note,null);
+ await assert.rejects(ctx.move(card,fixture,'deferred','x'.repeat(501)),/500 characters/);
  stale=true;
  await assert.rejects(ctx.move(card,fixture,'deferred'),/changed before/);
  await assert.rejects(ctx.move({...card,image_path:'approved.jpg'},fixture,'deferred'),/expected queue/);
