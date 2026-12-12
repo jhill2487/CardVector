@@ -50,6 +50,11 @@ button.secondary{background:#2f4a63;color:#f1f7fc}button:disabled{opacity:.5;cur
 .set-tools{border:1px solid #41576c;border-radius:10px;padding:8px 12px;margin-top:12px}
 .set-tools[open]{padding-bottom:12px}
 #match-set-note{margin:8px 0}
+#bulk-review[hidden]{display:none!important}
+#bulk-progress:empty{display:none}
+#cross-set[aria-pressed="true"]{border-color:#ffb86c;color:#ffb86c}
+.review-group+.review-group{margin-top:24px}
+.review-group h2{margin:6px 0 0;padding:10px 0;color:#ffcf9b;border-bottom:1px solid #314356}
 @media(max-width:560px){
  .review-card{grid-template-columns:76px minmax(0,1fr);gap:12px;padding:16px 0}
  .image{width:76px;height:106px}
@@ -67,7 +72,7 @@ button.secondary{background:#2f4a63;color:#f1f7fc}button:disabled{opacity:.5;cur
 }
 </style></head>
 <body><header><a href="/"><img src="/assets/cardvector-twin-arrow.svg" alt="CardVector"></a><a href="/status/">Development Dashboard</a></header>
-<main><div class="eyebrow">CARDVECTOR · ADMINISTRATION</div><h1>Image Review</h1><p class="note" id="build-version">Review build 192 · Review later</p>
+<main><div class="eyebrow">CARDVECTOR · ADMINISTRATION</div><h1>Image Review</h1><p class="note" id="build-version">Review build 193 · cross-set review</p>
 <p class="muted">See what is ready to review and what still needs an image staged.</p>
 <section id="access" class="panel"><h2>Administrator sign-in</h2><p id="access-message" role="status">Checking administrator session…</p>
 <form id="admin-login" hidden><label for="admin-email">Email</label><input id="admin-email" type="email" required autocomplete="username" value="jhill2487@gmail.com">
@@ -77,14 +82,15 @@ button.secondary{background:#2f4a63;color:#f1f7fc}button:disabled{opacity:.5;cur
 <div class="toolbar"><div class="control"><label for="set">English set</label><select id="set"><option value="">Loading sets…</option></select></div>
 <div class="control"><label for="filter">Review status</label><select id="filter"><option value="uploaded">Ready to review</option><option value="deferred">Review later</option><option value="unstaged">No image staged</option><option value="pending">Pending images</option><option value="missing">Missing images</option><option value="needs_review">Ambiguous images</option><option value="matched">Existing exact matches</option><option value="resolved">Reviewed decisions</option><option value="all">All imported cards</option></select></div>
 <div class="control" style="flex:0 1 140px"><label for="page-size">Cards per page</label><select id="page-size"><option value="30">30</option><option value="60" selected>60</option><option value="100">100</option></select></div>
-<button id="refresh" type="button" class="secondary">Refresh</button></div>
+<button id="refresh" type="button" class="secondary">Refresh</button>
+<button id="cross-set" type="button" class="secondary" aria-pressed="false">All ready to review</button></div>
 <label class="set-scope"><input id="all-sets" type="checkbox"> Show all imported English sets</label>
 <div id="set-progress" aria-live="polite"></div>
 <div id="folder-setup" class="panel" hidden style="display:none!important"><label for="r2-folder">R2 set folder for first review</label><select id="r2-folder"><option value="">Select a folder…</option></select><p class="note" id="folder-help">The correct set folder must be verified before approving its first card. Selecting a folder here does not save or approve anything.</p></div>
 <details class="set-tools" hidden style="display:none!important"><summary>Retired CSV matching tools</summary><div class="actions"><button id="csv-test" type="button" class="secondary">Test R2 CSV artwork mapping</button><p id="csv-test-result" class="note" role="status" aria-live="polite" style="flex-basis:100%;border:1px solid #52667b;border-radius:9px;padding:12px;margin:4px 0 0" hidden>CSV test status will appear here.</p><button id="match-set" type="button" class="secondary">First pass: match base artwork</button><button id="match-shared" type="button" class="secondary">Share base artwork with other finishes</button></div><p id="match-progress" class="note" role="status" aria-live="polite">Ready for artwork matching.</p><details id="match-exceptions" hidden><summary id="match-exceptions-summary">Review exceptions</summary><ol id="match-exceptions-list"></ol></details><p class="note" id="match-set-note">First pass matches base artwork per unique set and card number, leaving Poké Ball, Master Ball and other pattern records pending. Share representative base artwork with ordinary and Poké Ball/Master Ball finishes while preserving distinct printing identities; visible foil patterns remain unverified. Staff and special stamped printings require their own images. Public search is unchanged.</p>
 </details><p id="set-note" class="note"></p>
 <p id="counts" class="summary" role="status" aria-live="polite">Loading…</p>
-<div id="bulk-review" class="actions" style="display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:12px 0" hidden><button type="button" id="bulk-select" class="secondary">Select all ready on page</button><button type="button" id="bulk-clear" class="secondary">Clear selection</button><button type="button" id="bulk-approve">Approve selected (0)</button><span class="note" id="bulk-progress" role="status" aria-live="polite"></span></div>
+<div id="bulk-review" class="actions" style="display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:12px 0" hidden><button type="button" id="bulk-select" class="secondary">Select all ready on page</button><button type="button" id="bulk-clear" class="secondary">Clear selection</button><button type="button" id="bulk-approve">Approve selected (0)</button></div><p class="note" id="bulk-progress" role="status" aria-live="polite"></p>
 <div id="cards"></div>
 <div id="pager"><button id="previous" type="button" class="secondary" disabled>Previous</button><span id="page-label"></span><button id="next" type="button" class="secondary" disabled>Next</button></div>
 </section>
@@ -112,6 +118,7 @@ const endpoint="https://iqdpfgpkagjxzedfxrvn.supabase.co";
 let db=null,sets=[],records=[],decisions=new Map(),page=0,hasMore=false,archive=[],archiveError="",claims=new Map(),temporaryFolder=null;
 const bulkSelected=new Set();
 let bulkBusy=false,refreshEpoch=0,archiveLoad=null;
+let crossSet=new URLSearchParams(location.search).get("scope")==="all-ready",previousSetFilter="uploaded";
 const normal=v=>String(v||"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
 const head=v=>String(v||"").split("/")[0].toLowerCase().trim().replace(/^0+(?=\d)/,"");
 // PostgREST limits request URL size. A set may contain 575+ provider IDs;
@@ -506,6 +513,7 @@ function detail(card,review){
   const move=element("button","secondary",defer?"Review later":"Return to ready queue");
   move.type="button";
   move.addEventListener("click",async()=>{
+   if(bulkBusy)return;
    const tick=refreshEpoch;
    for(const child of actions.querySelectorAll("button"))child.disabled=true;
    cardMessage(defer?"Saving for later…":"Returning to ready queue…");
@@ -520,7 +528,7 @@ function detail(card,review){
      const filter=$("filter").value;
      if((defer&&!["all","resolved"].includes(filter))||(!defer&&filter==="deferred")){
       records=records.filter(item=>item.provider_id!==card.provider_id);
-      box.remove();
+      removeReviewCard(box);
       if(!records.length){page=0;await refresh();}
       else $("counts").textContent=records.length+" cards remaining on this page.";
      }else if(box.isConnected){
@@ -538,6 +546,7 @@ function detail(card,review){
  for(const [value,title] of statuses){
   const button=element("button",value==="approved"?"":"secondary",title);button.type="button";
   button.addEventListener("click",async()=>{
+   if(bulkBusy)return;
    const path=input.value.trim(),url=candidateUrl(path);
    if(value==="approved"&&(!url||selectedPath!==path||!previewLoaded)){cardMessage("Approval blocked: image not yet previewed successfully. Click Preview image first and verify the artwork.",true);return;}
    if(value==="approved"&&claimedByDifferentSet(path,card.set_id,card.card_number)){cardMessage("Approval blocked: image belongs to another set or collector number.",true);return;}
@@ -587,13 +596,13 @@ function detail(card,review){
    const leaveQueue=value==="approved"&&filter!=="all"&&filter!=="matched"&&filter!=="resolved";
    if(leaveQueue){
     records=records.filter(item=>item.provider_id!==card.provider_id);
-    box.remove();
+    removeReviewCard(box);
     if(!records.length){
      // The review queue is live. Once this page is cleared, immediately
      // show the next pending cards instead of requiring Next or Refresh.
      page=0;
      await refresh();
-     notice(records.length?"Next "+records.length+" images loaded for review.":"No more pending images in this set.");
+     notice(records.length?"Next "+records.length+" images loaded for review.":crossSet?"No more ready images across English sets.":"No more pending images in this set.");
      return;
     }
     $("counts").textContent=records.length+" cards remaining on this page.";
@@ -649,7 +658,9 @@ function detail(card,review){
  });
  if(uploadedCandidate)selectedLabel.textContent="R2 candidate ready for review.";
  if(review?.review_status==="deferred")selectedLabel.textContent="Saved for later. This image won’t be automatically approved.";
- form.append(selectedLabel,actions,advanced);
+ form.append(selectedLabel,actions);
+ // To change an image path or browse alternatives, use review by set.
+ if(!crossSet)form.append(advanced);
  body.append(form);
  if(card.set_name==="Delta Reign"){
   const p=element("p","note","Delta Reign has a confirmed Kaggle archive gap. ");
@@ -662,12 +673,28 @@ function detail(card,review){
  if(uploadedCandidate){selectedPath=review.candidate_path;preview.click();}
  return box;
 }
+function removeReviewCard(box){
+ const group=box.closest(".review-group");
+ box.remove();
+ if(group&&!group.querySelector(".review-card"))group.remove();
+}
 function render(){
  const list=$("cards");list.replaceChildren();
  bulkSelected.clear();
  const visible=records.filter(x=>$("filter").value!=="resolved"||decisions.has(x.provider_id));
- for(const item of visible)list.append(detail(item,decisions.get(item.provider_id)));
- if(!visible.length)list.append(element("p","muted","No records for this filter on this page."));
+ if(crossSet){
+  let group,lastSet;
+  for(const item of visible){
+   if(lastSet!==item.set_id){
+    lastSet=item.set_id;
+    group=element("section","review-group");
+    group.append(element("h2",null,item.set_name));
+    list.append(group);
+   }
+   group.append(detail(item,decisions.get(item.provider_id)));
+  }
+ }else for(const item of visible)list.append(detail(item,decisions.get(item.provider_id)));
+ if(!visible.length)list.append(element("p","muted",crossSet?"No ready images across English sets.":"No records for this filter on this page."));
  $("page-label").textContent="Page "+(page+1);
  $("previous").disabled=page===0;$("next").disabled=!hasMore;
  updateBulkControls();
@@ -686,6 +713,11 @@ function updateBulkControls(){
  const count=bulkSelected.size;
  const eligible=records.some(card=>eligibleStagedCard(card,decisions.get(card.provider_id)));
  $("bulk-review").hidden=!eligible;
+ for(const id of ["cross-set","refresh","page-size"])$(id).disabled=bulkBusy;
+ for(const id of ["set","filter","all-sets"])$(id).disabled=bulkBusy||crossSet;
+ $("previous").disabled=bulkBusy||page===0;
+ $("next").disabled=bulkBusy||!hasMore;
+ for(const check of $("cards").querySelectorAll(".bulk-check"))check.disabled=bulkBusy;
  $("bulk-select").disabled=bulkBusy;
  $("bulk-clear").disabled=bulkBusy||!count;
  $("bulk-approve").disabled=bulkBusy||!count;
@@ -699,7 +731,9 @@ async function approveBulkSelected(){
   $("bulk-progress").textContent="Some selected images are not loaded or no longer eligible. Review those cards before retrying.";
   return;
  }
- if(!window.confirm("Approve "+selected.length+" visually checked R2 card images on this page? Confirm each image, card number, and stamp is correct before proceeding."))return;
+ const setCount=new Set(selected.map(card=>card.set_id)).size;
+ const scope=crossSet?" across "+setCount+" "+(setCount===1?"set":"sets"):" on this page";
+ if(!window.confirm("Approve "+selected.length+" visually checked R2 card images"+scope+"? Confirm each image, card number, and stamp is correct before proceeding."))return;
  bulkBusy=true;updateBulkControls();
  let approved=0;const failures=[];
  try{
@@ -726,7 +760,7 @@ async function approveBulkSelected(){
    decisions.set(card.provider_id,{...review,review_status:"approved"});
    const node=[...$("cards").querySelectorAll(".review-card")].find(el=>el.dataset.providerId===card.provider_id);
    if(node){
-    if($("filter").value==="uploaded"||$("filter").value==="pending"||$("filter").value==="missing"||$("filter").value==="needs_review")node.remove();
+    if($("filter").value==="uploaded"||$("filter").value==="pending"||$("filter").value==="missing"||$("filter").value==="needs_review")removeReviewCard(node);
     else node.replaceWith(detail(card,decisions.get(card.provider_id)));
    }
    $("bulk-progress").textContent="Approved "+approved+" of "+selected.length+"…";
@@ -745,7 +779,7 @@ async function approveBulkSelected(){
    $("bulk-progress").textContent=approved+" approved"+(failures.length?
     "; "+failures.length+" need attention: "+failures.slice(0,3).join(", "):"")+
     (records.length?". Next "+records.length+" images loaded for review.":
-     ". No more pending images in this set.");
+     (crossSet?". No more ready images across English sets.":". No more pending images in this set."));
   }else{
    $("bulk-progress").textContent=approved+" approved"+(failures.length?
     "; "+failures.length+" need attention: "+failures.slice(0,3).join(", "):
@@ -1148,6 +1182,7 @@ function setProgress(set){
 function renderSetProgress(){
  const target=$("set-progress"),set=sets.find(s=>String(s.set_id)===$("set").value);
  target.replaceChildren();
+ if(crossSet)return;
  if(!set)return;
  const {matched,total,remaining,ready,deferred,unstaged}=setProgress(set);
  target.append(element("p","summary",remaining===0?"All "+total+" imported cards have matched images.":remaining+" of "+total+" imported cards still need a matched image."));
@@ -1227,17 +1262,77 @@ function reviewForCard(card){
  const related=card.cv_admin_image_reviews;
  return Array.isArray(related)?related[0]:related;
 }
+function rankCrossSetCards(cards,setRows){
+ const pendingBySet=new Map();
+ const bySet=new Map(setRows.map(set=>[String(set.set_id),set]));
+ for(const card of cards){
+  const id=String(card.set_id);
+  pendingBySet.set(id,(pendingBySet.get(id)||0)+1);
+ }
+ const order=new Map([...pendingBySet].map(([id,count])=>{
+  const set=bySet.get(id);
+  const left=Math.max(0,Number(set.imported_cards)-Number(set.matched_cards));
+  return [id,{finish:left===count,left,name:set.set_name}];
+ }));
+ return cards.sort((a,b)=>{
+  if(String(a.set_id)===String(b.set_id))return numericCardOrder(a,b);
+  const x=order.get(String(a.set_id)),y=order.get(String(b.set_id));
+  return Number(y.finish)-Number(x.finish)||x.left-y.left||
+   x.name.localeCompare(y.name)||String(a.set_id).localeCompare(String(b.set_id));
+ });
+}
+async function loadCrossSetCards(tick){
+ const english=new Set(sets.map(s=>String(s.set_id)));
+ const byCard=new Map();
+ for(let start=0;start<100000;start+=1000){
+  const {data,error}=await db.from("cv_admin_image_reviews")
+   .select("provider_id,review_status,candidate_path,notes,cv_admin_pokewallet_catalog!inner(provider_id,set_id,set_name,card_name,card_number,image_status,image_path)")
+   .eq("review_status","pending_review").not("candidate_path","is",null)
+   .neq("cv_admin_pokewallet_catalog.image_status","matched").is("cv_admin_pokewallet_catalog.image_path",null)
+   .order("provider_id",{ascending:true}).range(start,start+999);
+  if(tick!==refreshEpoch)return [];
+  if(error)throw error;
+  for(const row of data||[]){
+   const relation=row.cv_admin_pokewallet_catalog;
+   const card=Array.isArray(relation)?relation[0]:relation;
+   if(!card||card.provider_id!==row.provider_id||!english.has(String(card.set_id))||!eligibleStagedCard(card,row))continue;
+   const {review_status,candidate_path,notes}=row;
+   byCard.set(card.provider_id,{...card,cv_admin_image_reviews:{review_status,candidate_path,notes}});
+  }
+  if(!data||data.length<1000)return rankCrossSetCards([...byCard.values()],sets);
+ }
+ throw Error("The cross-set review queue is too large. Use review by set.");
+}
+function showReviewScope(){
+ $("cross-set").setAttribute("aria-pressed",String(crossSet));
+ if(crossSet)$("filter").value="uploaded";
+ updateBulkControls();
+}
 async function refresh(){
  const tick=++refreshEpoch;
  const setId=$("set").value,filter=$("filter").value;
  records=[];hasMore=false;decisions.clear();
  renderSetProgress();
- if(!setId){$("set-note").textContent="";$("counts").textContent="No staged R2 image candidates awaiting review.";render();return;}
+ if(!setId&&!crossSet){$("set-note").textContent="";$("counts").textContent="No staged R2 image candidates awaiting review.";render();return;}
  $("cards").replaceChildren();
  bulkSelected.clear();updateBulkControls();
  $("previous").disabled=true;$("next").disabled=true;
  $("counts").textContent="Loading cards…";
  $("set-note").textContent="R2 image review · confirm the correct card artwork and printing before approving. Existing approvals are preserved.";
+ if(crossSet){
+  $("set-note").textContent="Ready images grouped by set, with sets you can finish first. Check the printings on this page, then approve them together.";
+  try{
+   const sorted=await loadCrossSetCards(tick);
+   if(tick!==refreshEpoch)return;
+   const setCount=new Set(sorted.map(c=>c.set_id)).size;
+   displayReviewPage(sorted,sorted.length+" ready across "+setCount+" English "+(setCount===1?"set":"sets"));
+  }catch(error){
+   if(tick!==refreshEpoch)return;
+   render();
+   $("counts").textContent="Unable to load the cross-set queue: "+error.message;
+  }
+  return;
+ }
  // Fetch cards and review decisions together. Sort collector numbers as
  // before; an ordinary set needs just one query for a page change.
  const allCards=[];
@@ -1266,6 +1361,9 @@ async function refresh(){
   sorted=allCards.filter(c=>reviewForCard(c)?.review_status!=="deferred");
  }
  sorted.sort(numericCardOrder);
+ displayReviewPage(sorted);
+}
+function displayReviewPage(sorted,scope){
  if(page*PAGE>=sorted.length&&page>0)page=Math.max(0,Math.ceil(sorted.length/PAGE)-1);
  hasMore=(page+1)*PAGE<sorted.length;
  records=sorted.slice(page*PAGE,(page+1)*PAGE);
@@ -1273,7 +1371,7 @@ async function refresh(){
   const review=reviewForCard(card);
   if(review)decisions.set(card.provider_id,{...review,provider_id:card.provider_id});
  }
- $("counts").textContent=records.length+" of "+sorted.length+" cards in this view.";
+ $("counts").textContent=scope?scope+" · "+records.length+" on this page.":records.length+" of "+sorted.length+" cards in this view.";
  render();
 }
 async function authorized(){
@@ -1283,7 +1381,7 @@ async function authorized(){
   $("admin-login").hidden=false;return;
  }
  $("access").hidden=true;$("private").style.display="block";
- try{await Promise.all([getSets(),loadClaims()]);configureFolder($("set").value);if(!verifiedFolderFor($("set").value))$("filter").value="uploaded";await refresh();}catch(e){notice("Unable to load image review: "+e.message,true);}
+ try{await Promise.all([getSets(),loadClaims()]);configureFolder($("set").value);if(!verifiedFolderFor($("set").value))$("filter").value="uploaded";showReviewScope();await refresh();}catch(e){notice("Unable to load image review: "+e.message,true);}
 }
 async function init(){
  if(!window.supabase?.createClient){$("access-message").textContent="Authentication service unavailable.";return;}
@@ -1294,6 +1392,16 @@ async function init(){
   button.disabled=false;
   if(error){$("access-message").textContent="Sign-in failed: "+error.message;return;}
   $("admin-password").value="";await authorized();
+ });
+ $("cross-set").addEventListener("click",()=>{
+  if(bulkBusy)return;
+  if(!crossSet)previousSetFilter=$("filter").value;
+  crossSet=!crossSet;
+  if(!crossSet)$("filter").value=previousSetFilter;
+  page=0;
+  $("bulk-progress").textContent="";
+  showReviewScope();
+  refresh();
  });
  $("set").addEventListener("change",()=>{renderSetOptions();page=0;configureFolder($("set").value);refresh()});
  $("all-sets").addEventListener("change",()=>{renderSetOptions($("set").value,false);page=0;configureFolder($("set").value);refresh()});
