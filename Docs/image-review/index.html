@@ -50,6 +50,10 @@ button.secondary{background:#2f4a63;color:#f1f7fc}button:disabled{opacity:.5;cur
 .set-tools{border:1px solid #41576c;border-radius:10px;padding:8px 12px;margin-top:12px}
 .set-tools[open]{padding-bottom:12px}
 #match-set-note{margin:8px 0}
+.verify-note{margin:8px 0}
+.verify-note summary{color:#ffcf9b;cursor:pointer;padding:8px 0}
+.verify-note textarea{display:block;font-size:16px}
+.verify-note .note{margin:5px 0}
 #bulk-review[hidden]{display:none!important}
 #bulk-progress:empty{display:none}
 #cross-set[aria-pressed="true"]{border-color:#ffb86c;color:#ffb86c}
@@ -72,7 +76,7 @@ button.secondary{background:#2f4a63;color:#f1f7fc}button:disabled{opacity:.5;cur
 }
 </style></head>
 <body><header><a href="/"><img src="/assets/cardvector-twin-arrow.svg" alt="CardVector"></a><a href="/status/">Development Dashboard</a></header>
-<main><div class="eyebrow">CARDVECTOR · ADMINISTRATION</div><h1>Image Review</h1><p class="note" id="build-version">Review build 193 · cross-set review</p>
+<main><div class="eyebrow">CARDVECTOR · ADMINISTRATION</div><h1>Image Review</h1><p class="note" id="build-version">Review build 194 · verification notes</p>
 <p class="muted">See what is ready to review and what still needs an image staged.</p>
 <section id="access" class="panel"><h2>Administrator sign-in</h2><p id="access-message" role="status">Checking administrator session…</p>
 <form id="admin-login" hidden><label for="admin-email">Email</label><input id="admin-email" type="email" required autocomplete="username" value="jhill2487@gmail.com">
@@ -94,7 +98,7 @@ button.secondary{background:#2f4a63;color:#f1f7fc}button:disabled{opacity:.5;cur
 <div id="cards"></div>
 <div id="pager"><button id="previous" type="button" class="secondary" disabled>Previous</button><span id="page-label"></span><button id="next" type="button" class="secondary" disabled>Next</button></div>
 </section>
-<details class="panel"><summary>How approvals work</summary><p class="note">Enter or inspect a candidate path only when it points to a card image already in CardVector's Cloudflare R2 archive. Use Preview before approving. Review later moves a staged image out of the active queue without approving or rejecting it. Find it under Review status → Review later, then use Return to ready queue when you want to review it. Approvals are recorded in the private review table and synchronized to the private catalog. No public search change occurs. For entire missing sets, use external sources to research artwork and licensing rather than approving cards without verifying identity and finish.</p></details>
+<details class="panel"><summary>How approvals work</summary><p class="note">Enter or inspect a candidate path only when it points to a card image already in CardVector's Cloudflare R2 archive. Use Preview before approving. Review later moves a staged image out of the active queue without approving or rejecting it. Find it under Review status → Review later, then use Return to ready queue when you want to review it. Use What should I verify? to save a private note with a staged image. Approvals are recorded in the private review table and synchronized to the private catalog. No public search change occurs. For entire missing sets, use external sources to research artwork and licensing rather than approving cards without verifying identity and finish.</p></details>
 </div><p id="notice" role="status" aria-live="polite"></p>
 <dialog id="image-zoom" aria-label="Inspect card image">
  <div class="zoom-controls"><strong id="zoom-title">Inspect card image</strong>
@@ -390,21 +394,30 @@ function eligibleStagedCard(card,review){
  if(!candidateUrl(path))return false;
  return !claimedByDifferentSet(path,card.set_id,card.card_number);
 }
-async function moveReviewCandidate(card,review,next){
+const VERIFY_NOTE_MAX=500;
+async function moveReviewCandidate(card,review,next,verificationNote){
+ const noteOnly=next===null;
  const expected=next==="deferred"?"pending_review":"deferred";
+ if(noteOnly&&typeof verificationNote!=="string")throw Error("Enter a verification note first.");
+ const verifyText=typeof verificationNote==="string"?verificationNote.trim():undefined;
+ if(verifyText&&verifyText.length>VERIFY_NOTE_MAX)throw Error("Keep the note to "+VERIFY_NOTE_MAX+" characters.");
+ const resultingStatus=noteOnly?expected:next;
  if(card.image_status==="matched"||card.image_path||review?.review_status!==expected||!review?.candidate_path){
   throw Error("This image is no longer in the expected queue. Refresh and try again.");
  }
  const {data:session,error:authError}=await db.auth.getUser();
  if(authError||!session?.user)throw Error("Your session expired. Sign in again.");
- // Change only the queue, preserving the exact candidate and its notes.
- const record={review_status:next,reviewed_by:session.user.id,reviewed_at:new Date().toISOString()};
+ // Keep candidate identity and the existing image-source notes untouched.
+ const record={reviewed_by:session.user.id,reviewed_at:new Date().toISOString()};
+ if(!noteOnly)record.review_status=next;
+ if(verifyText!==undefined)record.verification_note=verifyText||null;
  const {data,error}=await db.from("cv_admin_image_reviews").update(record)
   .eq("provider_id",card.provider_id).eq("review_status",expected)
-  .eq("candidate_path",review.candidate_path).select("provider_id,review_status,candidate_path,notes");
+  .eq("candidate_path",review.candidate_path).select("provider_id,review_status,candidate_path,notes,verification_note");
  if(error)throw error;
  if(data?.length!==1||data[0].provider_id!==card.provider_id||
-    data[0].review_status!==next||data[0].candidate_path!==review.candidate_path){
+    data[0].review_status!==resultingStatus||data[0].candidate_path!==review.candidate_path||
+    (verifyText!==undefined&&data[0].verification_note!==(verifyText||null))){
   throw Error("This image changed before it could be saved. Refresh and try again.");
  }
  return data[0];
@@ -508,18 +521,55 @@ function detail(card,review){
  suggestions.style.cssText="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0";
  const notes=element("textarea");notes.rows=2;notes.maxLength=2000;notes.placeholder="Review notes or reason for rejection";notes.value=review?.notes||"";notes.setAttribute("aria-label","Review notes for "+card.card_name);
  const actions=element("div","actions");
+ let verificationBox;
  if(stagedReview(review)||review?.review_status==="deferred"){
   const defer=review.review_status!=="deferred";
+  verificationBox=element("details","verify-note");
+  verificationBox.open=!defer||Boolean(review.verification_note);
+  const prompt=element("summary",null,"What should I verify?");
+  const blurb=element("textarea");
+  blurb.setAttribute("aria-label","What should I verify for "+card.card_name+" "+card.card_number+"?");
+  blurb.value=review.verification_note||"";
+  blurb.placeholder="e.g. Check whether this is the STAFF-stamped printing";
+  blurb.rows=2;blurb.maxLength=VERIFY_NOTE_MAX;
+  const noteFeedback=element("p","note",defer?"Optional. Saved when you tap Review later.":"Private note saved with this card.");
+  noteFeedback.setAttribute("role","status");
+  verificationBox.append(prompt,blurb,noteFeedback);
+  let noteBusy=false,saveNote;
+  const setNoteBusy=busy=>{
+   noteBusy=busy;
+   blurb.disabled=busy;
+   if(saveNote)saveNote.disabled=busy;
+   for(const child of actions.querySelectorAll("button"))child.disabled=busy;
+  };
+  if(!defer){
+   saveNote=element("button","secondary","Save verification note");
+   saveNote.type="button";
+   saveNote.addEventListener("click",async()=>{
+    if(bulkBusy||noteBusy)return;
+    const tick=refreshEpoch;
+    setNoteBusy(true);
+    noteFeedback.textContent="Saving note…";
+    try{
+     const saved=await moveReviewCandidate(card,review,null,blurb.value);
+     if(tick===refreshEpoch&&box.isConnected)decisions.set(card.provider_id,saved);
+     blurb.value=saved.verification_note||"";
+     noteFeedback.textContent=saved.verification_note?"Verification note saved.":"Verification note cleared.";
+    }catch(error){noteFeedback.textContent="Unable to save note: "+error.message;}
+    finally{setNoteBusy(false);}
+   });
+   verificationBox.append(saveNote);
+  }
   const move=element("button","secondary",defer?"Review later":"Return to ready queue");
   move.type="button";
   move.addEventListener("click",async()=>{
-   if(bulkBusy)return;
+   if(bulkBusy||noteBusy)return;
    const tick=refreshEpoch;
-   for(const child of actions.querySelectorAll("button"))child.disabled=true;
+   setNoteBusy(true);
    cardMessage(defer?"Saving for later…":"Returning to ready queue…");
    try{
-    const record=await moveReviewCandidate(card,review,defer?"deferred":"pending_review");
-    const message=defer?"Saved for later: "+card.card_name+". Find it under Review status → Review later.":
+    const record=await moveReviewCandidate(card,review,defer?"deferred":"pending_review",blurb.value);
+    const message=defer?"Saved for later: "+card.card_name+(record.verification_note?" (with your verification note).":".")+" Find it under Review status → Review later.":
      "Returned to the ready queue: "+card.card_name+".";
     if(tick===refreshEpoch){
      updateSetProgress(card,review,record,false);
@@ -538,7 +588,7 @@ function detail(card,review){
     }
     notice(message);
    }catch(error){cardMessage("Unable to move this image: "+error.message,true);}
-   finally{for(const child of actions.querySelectorAll("button"))child.disabled=false;}
+   finally{setNoteBusy(false);}
   });
   actions.append(move);
  }
@@ -658,7 +708,9 @@ function detail(card,review){
  });
  if(uploadedCandidate)selectedLabel.textContent="R2 candidate ready for review.";
  if(review?.review_status==="deferred")selectedLabel.textContent="Saved for later. This image won’t be automatically approved.";
- form.append(selectedLabel,actions);
+ form.append(selectedLabel);
+ if(verificationBox)form.append(verificationBox);
+ form.append(actions);
  // To change an image path or browse alternatives, use review by set.
  if(!crossSet)form.append(advanced);
  body.append(form);
@@ -1286,7 +1338,7 @@ async function loadCrossSetCards(tick){
  const byCard=new Map();
  for(let start=0;start<100000;start+=1000){
   const {data,error}=await db.from("cv_admin_image_reviews")
-   .select("provider_id,review_status,candidate_path,notes,cv_admin_pokewallet_catalog!inner(provider_id,set_id,set_name,card_name,card_number,image_status,image_path)")
+   .select("provider_id,review_status,candidate_path,notes,verification_note,cv_admin_pokewallet_catalog!inner(provider_id,set_id,set_name,card_name,card_number,image_status,image_path)")
    .eq("review_status","pending_review").not("candidate_path","is",null)
    .neq("cv_admin_pokewallet_catalog.image_status","matched").is("cv_admin_pokewallet_catalog.image_path",null)
    .order("provider_id",{ascending:true}).range(start,start+999);
@@ -1296,8 +1348,8 @@ async function loadCrossSetCards(tick){
    const relation=row.cv_admin_pokewallet_catalog;
    const card=Array.isArray(relation)?relation[0]:relation;
    if(!card||card.provider_id!==row.provider_id||!english.has(String(card.set_id))||!eligibleStagedCard(card,row))continue;
-   const {review_status,candidate_path,notes}=row;
-   byCard.set(card.provider_id,{...card,cv_admin_image_reviews:{review_status,candidate_path,notes}});
+   const {review_status,candidate_path,notes,verification_note}=row;
+   byCard.set(card.provider_id,{...card,cv_admin_image_reviews:{review_status,candidate_path,notes,verification_note}});
   }
   if(!data||data.length<1000)return rankCrossSetCards([...byCard.values()],sets);
  }
@@ -1338,7 +1390,7 @@ async function refresh(){
  const allCards=[];
  for(let offset=0;offset<5000;offset+=1000){
   let q=db.from("cv_admin_pokewallet_catalog")
-   .select("provider_id,set_id,set_name,card_name,card_number,image_status,image_path,cv_admin_image_reviews(review_status,candidate_path,notes)")
+   .select("provider_id,set_id,set_name,card_name,card_number,image_status,image_path,cv_admin_image_reviews(review_status,candidate_path,notes,verification_note)")
    .eq("set_id",setId).order("provider_id",{ascending:true}).range(offset,offset+999);
   if(["pending","missing","needs_review","matched"].includes(filter))q=q.eq("image_status",filter);
   const {data,error}=await q;
