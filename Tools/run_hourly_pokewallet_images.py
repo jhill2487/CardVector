@@ -18,7 +18,9 @@ import pokewallet_api_budget as quota
 from audit_r2_catalog_matches import (artwork_keys, folder_and_filename, parse_standard_filename,
     canon_number, set_slugs, slug, KNOWN_FOLDERS, SPECIAL, PRINT_ID)
 
-MAX_REQUESTS_PER_RUN = 100
+# A runtime bound, not a quota. Every request is still reserved atomically
+# against both limits. Uncharged responses can make attempts exceed 100.
+MAX_ATTEMPTS_PER_RUN = 120
 # Major expansions first. Keep these eligible when the main queue is clear.
 LOWEST_PRIORITY_SET_IDS = frozenset({"2282", "22880"})  # World Championship Decks, Prize Pack Series
 BASE_SET_ARCHIVE_FOLDERS = {
@@ -413,7 +415,7 @@ def run():
     today=quota.current(headers) or {}
     daily_cap=1000
     remaining_daily=max(0,daily_cap-int(today.get("image_requests") or 0)-int(today.get("metadata_requests") or 0))
-    budget=min(MAX_REQUESTS_PER_RUN,remaining_daily,quota.hourly_remaining(headers))
+    budget=min(remaining_daily,quota.hourly_remaining(headers))
     print(json.dumps({"daily_room":remaining_daily,"hourly_budget":budget}),flush=True)
     # Existing archive files cost zero PokéWallet calls and should still
     # enter the review queue when an hourly or daily provider limit is reached.
@@ -427,25 +429,30 @@ def run():
     attempted_total=0
     runs=[]
     denial=None
+    receipt=None
     def reserve_image():
-        nonlocal denial
-        result=quota.reserve(headers,"image_only",daily_cap)
-        if not result["allowed"]:
-            denial=result.get("reason") or "shared_budget_denied"
-        return result["allowed"]
+        nonlocal denial,receipt
+        receipt=quota.reserve(headers,"image_only",daily_cap)
+        if not receipt["allowed"]:
+            denial=receipt.get("reason") or "shared_budget_denied"
+        return receipt["allowed"]
+
+    def observe_provider(day,hour,retry_at=None):
+        return quota.report_provider(headers,receipt,day,hour,retry_at)
 
     r2=importer.r2_client()
     for candidate in candidates:
-        if budget<=0:
+        tries_left=MAX_ATTEMPTS_PER_RUN-attempted_total
+        if tries_left<=0:
             break
         importer.SET_ID=candidate["set_id"]
         importer.SET_SLUG=candidate["slug"]
         covered_ids=candidate.get("covered_ids",[])
-        batch=importer.run(limit=min(budget,candidate["missing"]),delay=5.0,
-                           before_request=reserve_image,skip_provider_ids=covered_ids)
+        batch=importer.run(limit=min(tries_left,candidate["missing"]),delay=5.0,
+                           before_request=reserve_image,after_request=observe_provider,
+                           skip_provider_ids=covered_ids)
         attempted=batch["attempted"]
         attempted_total+=attempted
-        budget-=attempted
         runs.append({"set_id":candidate["set_id"],"attempted":attempted,
                      "uploaded":batch["counts"]["uploaded"],
                      "remaining":batch["remaining_unstaged"]})
@@ -460,10 +467,13 @@ def run():
             if day is None or hour is None:
                 print(json.dumps({"stop_reason":"provider_headroom_unverified"}),flush=True)
                 break
-            budget=min(budget,day,hour)
         if not batch["remaining_unstaged"] and not covered_ids and attempted:
             approved,status=approval.approve_set(candidate["set_id"],headers,r2,os.environ["R2_BUCKET"])
             print(json.dumps({"set_id":candidate["set_id"],"approved":approved,"status":status}),flush=True)
+        if attempted and (not day or not hour):
+            print(json.dumps({"stop_reason":"provider_quota_exhausted","remaining_day":day,
+                              "remaining_hour":hour}),flush=True)
+            break
     print(json.dumps({"runs":runs,"requests_attempted":attempted_total,
                       "uploaded":sum(r["uploaded"] for r in runs)}),flush=True)
 

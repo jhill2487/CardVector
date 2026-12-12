@@ -1,8 +1,8 @@
 """Cross-workflow PokéWallet API request ledger (server-side, UTC day).
 
 Reservations are atomic in Supabase and are made BEFORE every provider request.
-Provider rate-limit headers remain the ultimate authority. An unsuccessful
-provider call still consumes a reservation because it may count against quota.
+Provider headers can reconcile the latest reservation when both balances are
+verified. Failed or unverified requests keep their reservation.
 """
 import json
 import urllib.parse
@@ -86,3 +86,68 @@ def hourly_remaining(headers):
     rows = json.loads(request(url, headers))
     used = int(rows[0]["total_requests"]) if rows else 0
     return max(0, 100 - used)
+
+
+def provider_remaining(headers):
+    """Only accept both reported balances for the configured free-tier limits."""
+    if not headers:
+        return None, None
+    values = []
+    for unit, cap in (("Day", 1000), ("Hour", 100)):
+        raw = headers.get("X-RateLimit-Remaining-" + unit)
+        limit = headers.get("X-RateLimit-Limit-" + unit)
+        if limit is not None and limit != str(cap):
+            return None, None
+        if not isinstance(raw, str) or not raw.isascii() or not raw.isdecimal() or len(raw) > 4:
+            return None, None
+        balance = int(raw)
+        if not 0 <= balance <= cap:
+            return None, None
+        values.append(balance)
+    day, hour = values
+    if 1000-day < 100-hour:
+        return None, None
+    return day, hour
+
+
+def provider_retry_time(headers, day, now=None):
+    """Prefer Retry-After; otherwise wait at least for the next local bucket."""
+    from email.utils import parsedate_to_datetime
+    now = now or datetime.now(timezone.utc)
+    raw = headers.get("Retry-After") if headers else None
+    if raw:
+        try:
+            when = now + timedelta(seconds=int(raw)) if raw.isascii() and raw.isdecimal() else parsedate_to_datetime(raw)
+            if when.tzinfo and when > now:
+                return max(when, now + timedelta(seconds=5))
+        except (TypeError, ValueError, OverflowError):
+            pass
+    if day == 0:
+        return now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    return now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+
+
+def report_provider(headers, reservation, day, hour, retry_at=None):
+    """Use the preceding reservation receipt; the database rejects stale reports."""
+    from import_pokewallet_set_images import request
+    if retry_at is None:
+        if day is None or hour is None or not reservation or not reservation.get("reserved_at"):
+            return False
+        if day == reservation.get("remaining") and hour == reservation.get("hour_remaining"):
+            return True
+    body = {"p_reserved_at": (reservation or {}).get("reserved_at"),
+            "p_day_remaining": day, "p_hour_remaining": hour,
+            "p_retry_at": retry_at.isoformat() if retry_at else None}
+    result = json.loads(request(
+        DB + "rpc/cv_report_pokewallet_quota",
+        {**headers, "Prefer": "return=representation"}, method="POST", payload=body,
+    ))
+    if result.get("applied") is not True:
+        return False
+    if retry_at:
+        print(json.dumps({"provider_retry_at":retry_at.isoformat()}),flush=True)
+    else:
+        print(json.dumps({"provider_quota_reconciled":True,"remaining_day":day,"remaining_hour":hour,
+                          "local_reserved_day":reservation.get("remaining"),
+                          "local_reserved_hour":reservation.get("hour_remaining")}),flush=True)
+    return True
