@@ -36,7 +36,7 @@ test('set menu distinguishes matched, ready and unstaged, and updates after appr
   append(...items){for(const item of items){if(!this.children.length&&!this.value)this.value=item.value;this.children.push(item);}},
   replaceChildren(){this.children=[];this.value="";}
  });
- const nodes={set:node(),"set-progress":node(),"all-sets":node()};
+ const nodes={set:node(),filter:{value:"uploaded"},"set-progress":node(),"all-sets":node(),"all-sets-scope":node()};
  const vivid={set_id:"2701",set_name:"Vivid Voltage",imported_cards:203,matched_cards:159,staged_count:1};
  const evolving={set_id:"2848",set_name:"Evolving Skies",imported_cards:237,matched_cards:162,staged_count:0};
  const ctx={crossSet:false,sets:[vivid,evolving],$:id=>nodes[id],document:{createElement:node},element:(tag,cls,txt)=>Object.assign(node(),{textContent:txt})};
@@ -50,7 +50,16 @@ test('set menu distinguishes matched, ready and unstaged, and updates after appr
  assert.equal(nodes.set.options[0].textContent,"Vivid Voltage (0 ready · 43 left)");
  assert.deepEqual(counts(),[["160","Matched"],["0","Ready to review"],["43","No image staged"]]);
  nodes["all-sets"].checked=true;
+ vivid.deferred_count=1;
+ ctx.draw("2701");
+ assert.deepEqual(nodes.set.options.map(x=>x.textContent),["No sets with ready images"]);
+ assert.equal(nodes["all-sets-scope"].hidden,true);
+ nodes.filter.value="deferred";
  ctx.draw("2848");
+ assert.deepEqual(nodes.set.options.map(x=>x.textContent),["Vivid Voltage (0 ready · 1 later · 43 left)"]);
+ nodes.filter.value="all";
+ ctx.draw("2848");
+ assert.equal(nodes["all-sets-scope"].hidden,false);
  assert.equal(nodes.set.value,"2848");
  assert.deepEqual(counts(),[["162","Matched"],["0","Ready to review"],["75","No image staged"]]);
 });
@@ -67,7 +76,7 @@ test('one catalog query loads each numbered page with exact review identities',a
  const ctx={crossSet:false,refreshEpoch:0,records:[],hasMore:false,decisions:new Map(),bulkSelected:new Set(),page:0,PAGE:60,
   $:id=>nodes[id],numericCardOrder:(a,b)=>parseInt(a.card_number)-parseInt(b.card_number),
   stagedReview:r=>r?.review_status==='pending_review'&&!!r.candidate_path,
-  renderSetProgress(){},updateBulkControls(){},render(){},
+  renderSetProgress(){},renderSetOptions(){},updateBulkControls(){},render(){},
   db:{from(table){calls++;assert.equal(table,'cv_admin_pokewallet_catalog');return q;}}};
  vm.runInNewContext(script.slice(from,to)+'this.refresh=refresh;',ctx);
  await ctx.refresh();
