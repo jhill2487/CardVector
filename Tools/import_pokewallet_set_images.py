@@ -138,7 +138,9 @@ def r2_client():
         aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
         region_name="auto",config=Config(signature_version="s3v4",retries={"max_attempts":3}))
 
-def run(limit=1,delay=5.0,provider_id=None,before_request=None,*,require_staff=True,skip_provider_ids=()):
+def run(limit=1,delay=5.0,provider_id=None,before_request=None,*,require_staff=True,skip_provider_ids=(),
+        after_request=None):
+    from pokewallet_api_budget import provider_remaining,provider_retry_time
     if not 1<=limit<=250: raise ValueError("Limit must be between 1 and 250")
     if not 0<=delay<=120: raise ValueError("Invalid delay")
     for key in ("SUPABASE_SERVICE_ROLE_KEY","POKEWALLET_API_KEY",
@@ -247,43 +249,48 @@ def run(limit=1,delay=5.0,provider_id=None,before_request=None,*,require_staff=T
             continue
         # Atomically reserve one of today's shared API requests first.
         # If denied, no external PokéWallet request is made.
+        if attempts and delay: time.sleep(delay)
         if before_request is not None and not before_request():
             budget_exhausted=True
             print("Daily image request allocation exhausted",flush=True)
             break
         attempts+=1
-        if attempts>1 and delay:time.sleep(delay)
+        # Clear the last response before every attempt; never credit an
+        # unknown network failure using the previous card's provider headers.
+        quota_remaining=quota_hourly=None
         req=urllib.request.Request(PW+urllib.parse.quote(pid,safe="")+"?size=low",
             headers={"X-API-Key":os.environ["POKEWALLET_API_KEY"],
                      "User-Agent":"CardVector-Set-Images/1.0"})
         try:
             with urllib.request.urlopen(req,timeout=25) as response:
                 # These headers track all API calls, unlike the catalog's daily card count.
-                day=response.headers.get("X-RateLimit-Remaining-Day")
-                hour=response.headers.get("X-RateLimit-Remaining-Hour")
-                quota_remaining=int(day) if day is not None and day.isdecimal() else None
-                quota_hourly=int(hour) if hour is not None and hour.isdecimal() else None
+                quota_remaining,quota_hourly=provider_remaining(response.headers)
                 data=response.read(1_000_001)
+            if after_request and (quota_remaining is None or not after_request(quota_remaining,quota_hourly)):
+                quota_remaining=quota_hourly=None
             ext,mime=image_type(data)
             counts["available"]+=1
         except urllib.error.HTTPError as exc:
-            day=exc.headers.get("X-RateLimit-Remaining-Day") if exc.headers else None
-            hour=exc.headers.get("X-RateLimit-Remaining-Hour") if exc.headers else None
-            quota_remaining=int(day) if day is not None and day.isdecimal() else None
-            quota_hourly=int(hour) if hour is not None and hour.isdecimal() else None
+            quota_remaining,quota_hourly=provider_remaining(exc.headers)
             if exc.code==429:
                 counts["rate_limited"]+=1
+                if after_request:
+                    after_request(quota_remaining,quota_hourly,provider_retry_time(exc.headers,quota_remaining))
                 break
             if exc.code in (404,410):
                 counts["unavailable"]+=1
+                if after_request and (quota_remaining is None or not after_request(quota_remaining,quota_hourly)):
+                    quota_remaining=quota_hourly=None
                 continue
             counts["errors"]+=1
             print("Image HTTP error for card "+card["card_number"]+": "+str(exc.code))
-            continue
+            quota_remaining=quota_hourly=None
+            break
         except (urllib.error.URLError,TimeoutError,ValueError) as exc:
             counts["errors"]+=1
             print("Image invalid/unavailable for card "+card["card_number"]+": "+str(type(exc).__name__))
-            continue
+            quota_remaining=quota_hourly=None
+            break
         path=checked_path.rsplit(".",1)[0]+"."+ext
         object_key="archive/"+path
         # Do not overwrite anything already in R2, including other source images.

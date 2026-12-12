@@ -1,4 +1,5 @@
 import sys
+from datetime import datetime, timezone, timedelta
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -69,6 +70,33 @@ class BudgetTests(unittest.TestCase):
     def test_hourly_remaining_when_no_ledger_exists(self):
         with patch("import_pokewallet_set_images.request", return_value='[]'):
             self.assertEqual(budget.hourly_remaining({}),100)
+
+    def test_provider_headers_must_be_complete_and_sane(self):
+        headers={"X-RateLimit-Remaining-Day":"1","X-RateLimit-Remaining-Hour":"1"}
+        self.assertEqual(budget.provider_remaining(headers),(1,1))
+        self.assertEqual(budget.provider_remaining({"X-RateLimit-Remaining-Day":"1"}),(None,None))
+        self.assertEqual(budget.provider_remaining({**headers,"X-RateLimit-Remaining-Hour":"101"}),(None,None))
+        self.assertEqual(budget.provider_remaining({**headers,"X-RateLimit-Limit-Day":"900"}),(None,None))
+        self.assertEqual(budget.provider_remaining({**headers,"X-RateLimit-Remaining-Hour":"١"}),(None,None))
+
+    def test_verified_diff_uses_atomic_receipt_but_identical_needs_no_write(self):
+        receipt={"remaining":0,"hour_remaining":0,"reserved_at":"2026-12-12T09:30:09Z"}
+        with patch("import_pokewallet_set_images.request",return_value='{"applied":true}') as rpc:
+            self.assertTrue(budget.report_provider({},receipt,0,0))
+            self.assertFalse(budget.report_provider({},receipt,None,1))
+            rpc.assert_not_called()
+            self.assertTrue(budget.report_provider({},receipt,1,1))
+            self.assertTrue(rpc.call_args.args[0].endswith("rpc/cv_report_pokewallet_quota"))
+            self.assertEqual(rpc.call_args.kwargs["payload"]["p_reserved_at"],receipt["reserved_at"])
+            self.assertEqual(rpc.call_args.kwargs["payload"]["p_day_remaining"],1)
+        with patch("import_pokewallet_set_images.request",return_value='{"applied":false}'):
+            self.assertFalse(budget.report_provider({},receipt,1,1))
+
+    def test_429_retry_after_preferred_and_daily_default_is_next_utc_day(self):
+        now=datetime(2026,12,12,9,32,tzinfo=timezone.utc)
+        self.assertEqual(budget.provider_retry_time({"Retry-After":"92"},0,now),now+timedelta(seconds=92))
+        self.assertEqual(budget.provider_retry_time({},0,now),datetime(2026,12,13,tzinfo=timezone.utc))
+        self.assertEqual(budget.provider_retry_time({},None,now),datetime(2026,12,12,10,tzinfo=timezone.utc))
 
 if __name__=="__main__":
     unittest.main()

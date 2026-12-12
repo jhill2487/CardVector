@@ -157,6 +157,54 @@ class HourlyImageTests(unittest.TestCase):
             hourly.run()
         self.assertEqual(run.call_count,1)
 
+    def test_provider_headroom_can_reclaim_an_attempt_without_unlocking_all_attempts(self):
+        selected=[dict(set_id="101",slug="test",missing=10)]
+        secrets={n:"dummy" for n in ("SUPABASE_SERVICE_ROLE_KEY","POKEWALLET_API_KEY",
+                 "R2_ACCOUNT_ID","R2_ACCESS_KEY_ID","R2_SECRET_ACCESS_KEY","R2_BUCKET")}
+        receipts=iter([{"allowed":True,"remaining":0,"hour_remaining":0,"reserved_at":"receipt-1"},
+                       {"allowed":True,"remaining":0,"hour_remaining":0,"reserved_at":"receipt-2"}])
+        def mock_run(**kw):
+            self.assertGreater(kw["limit"],1)
+            self.assertTrue(kw["before_request"]())
+            self.assertTrue(kw["after_request"](1,1))
+            self.assertTrue(kw["before_request"]())
+            self.assertTrue(kw["after_request"](0,0))
+            return dict(attempted=2,remaining_unstaged=9,counts={"uploaded":1},
+                        quota_remaining_day=0,quota_remaining_hour=0)
+        with patch.dict(os.environ,secrets), patch.object(hourly,"artwork_keys",return_value=[]), \
+             patch.object(hourly,"eligible_sets",return_value=selected), \
+             patch.object(hourly.importer,"db_headers",return_value={}), \
+             patch.object(hourly.importer,"r2_client",return_value=MagicMock()), \
+             patch.object(hourly.quota,"current",return_value={"image_requests":999}), \
+             patch.object(hourly.quota,"hourly_remaining",return_value=1), \
+             patch.object(hourly.quota,"reserve",side_effect=receipts), \
+             patch.object(hourly.quota,"report_provider",return_value=True) as report, \
+             patch.object(hourly.importer,"run",side_effect=mock_run):
+            hourly.run()
+        self.assertEqual([x.args[1]["reserved_at"] for x in report.call_args_list],["receipt-1","receipt-2"])
+
+    def test_429_stops_importer_without_a_second_provider_call(self):
+        from urllib.error import HTTPError
+        importer=hourly.importer
+        after=MagicMock(return_value=True)
+        err=HTTPError("https://example.invalid",429,"rate limited",
+                      {"X-RateLimit-Remaining-Day":"0","X-RateLimit-Remaining-Hour":"0",
+                       "Retry-After":"300"},None)
+        env={n:"dummy" for n in ("SUPABASE_SERVICE_ROLE_KEY","POKEWALLET_API_KEY",
+                 "R2_ACCESS_KEY_ID","R2_SECRET_ACCESS_KEY","R2_BUCKET")}
+        env["R2_ACCOUNT_ID"]="a"*32
+        with patch.dict(os.environ,env),patch.object(importer,"SET_ID","1398"), \
+             patch.object(importer,"SET_SLUG","test"), \
+             patch.object(importer,"rows",return_value=[card(1,"1398"),card(2,"1398")]), \
+             patch.object(importer,"existing_reviews",return_value={}), \
+             patch.object(importer,"r2_client",return_value=MagicMock()), \
+             patch.object(importer.urllib.request,"urlopen",side_effect=err) as call:
+            result=importer.run(limit=2,delay=0,before_request=lambda:True,after_request=after)
+        call.assert_called_once()
+        self.assertEqual(result["counts"]["rate_limited"],1)
+        self.assertEqual(after.call_args.args[:2],(0,0))
+        self.assertIsNotNone(after.call_args.args[2])
+
     def test_name_to_slug_is_generic(self):
         self.assertEqual(hourly.slug_for("SV: Shrouded Fable"), "shrouded-fable")
         self.assertEqual(hourly.slug_for("SV07: Stellar Crown"), "stellar-crown")
