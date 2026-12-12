@@ -39,7 +39,7 @@ test('set menu distinguishes matched, ready and unstaged, and updates after appr
  const nodes={set:node(),"set-progress":node(),"all-sets":node()};
  const vivid={set_id:"2701",set_name:"Vivid Voltage",imported_cards:203,matched_cards:159,staged_count:1};
  const evolving={set_id:"2848",set_name:"Evolving Skies",imported_cards:237,matched_cards:162,staged_count:0};
- const ctx={sets:[vivid,evolving],$:id=>nodes[id],document:{createElement:node},element:(tag,cls,txt)=>Object.assign(node(),{textContent:txt})};
+ const ctx={crossSet:false,sets:[vivid,evolving],$:id=>nodes[id],document:{createElement:node},element:(tag,cls,txt)=>Object.assign(node(),{textContent:txt})};
  vm.runInNewContext(script.slice(start,end)+"this.draw=renderSetOptions;this.update=updateSetProgress",ctx);
  const counts=()=>nodes["set-progress"].children[1].children.map(tile=>tile.children.map(x=>x.textContent));
  ctx.draw();
@@ -64,7 +64,7 @@ test('one catalog query loads each numbered page with exact review identities',a
  let calls=0;
  const q={select(v){assert.match(v,/cv_admin_image_reviews\(review_status,candidate_path,notes\)/);return this;},
   eq(){return this;},order(){return this;},range(){return Promise.resolve({data:rows,error:null});}};
- const ctx={refreshEpoch:0,records:[],hasMore:false,decisions:new Map(),bulkSelected:new Set(),page:0,PAGE:60,
+ const ctx={crossSet:false,refreshEpoch:0,records:[],hasMore:false,decisions:new Map(),bulkSelected:new Set(),page:0,PAGE:60,
   $:id=>nodes[id],numericCardOrder:(a,b)=>parseInt(a.card_number)-parseInt(b.card_number),
   stagedReview:r=>r?.review_status==='pending_review'&&!!r.candidate_path,
   renderSetProgress(){},updateBulkControls(){},render(){},
@@ -126,4 +126,32 @@ test('a deferred image is not counted as ready or unstaged',()=>{
  vm.runInNewContext(script.slice(a,b)+'this.progress=setProgress;this.ready=stagedReview;',ctx);
  assert.equal(ctx.ready({review_status:'deferred',candidate_path:'a.jpg'}),false);
  assert.deepEqual({...ctx.progress(set)},{total:4,matched:1,remaining:3,ready:2,deferred:1,unstaged:0});
+});
+
+test('cross-set queue filters unsafe and deferred candidates and offers finishable sets first',async()=>{
+ const from=script.indexOf('function rankCrossSetCards('),to=script.indexOf('function showReviewScope()',from);
+ const sets=[
+  {set_id:'10',set_name:'A First Alphabetically',imported_cards:4,matched_cards:0},
+  {set_id:'20',set_name:'Z Finish This',imported_cards:2,matched_cards:0}
+ ];
+ const row=(provider_id,set_id,number,review_status='pending_review',candidate_path='test/card.jpg',image_status='pending')=>({
+  provider_id,review_status,candidate_path,notes:'fixture',
+  cv_admin_pokewallet_catalog:{provider_id,set_id,card_number:String(number),image_status}
+ });
+ const rows=[row('a', '10', 1),row('b','20',10),row('c','20',2),row('d','20',7,'deferred'),
+  row('e','30',1),row('f','10',6,'pending_review',null),row('g','10',2,'pending_review','test/card.jpg','matched')];
+ const filters={};
+ const q={select(s){assert.match(s,/cv_admin_pokewallet_catalog!inner/);return this;},
+  eq(k,v){filters[k]=v;return this;},not(){return this;},neq(){return this;},is(){return this;},order(){return this;},
+  range(a,b){assert.deepEqual([a,b],[0,999]);return Promise.resolve({data:rows});}};
+ const ctx={sets,refreshEpoch:1,db:{from(t){assert.equal(t,'cv_admin_image_reviews');return q;}},
+  numericCardOrder:(a,b)=>Number(a.card_number)-Number(b.card_number),
+  eligibleStagedCard:(c,r)=>c.image_status!=='matched'&&r.review_status==='pending_review'&&Boolean(r.candidate_path)};
+ vm.runInNewContext(script.slice(from,to)+'this.load=loadCrossSetCards;',ctx);
+ const result=await ctx.load(1);
+ assert.equal(filters.review_status,'pending_review');
+ assert.equal(Array.from(result,x=>x.provider_id).join(','),'c,b,a');
+ assert.equal(result[0].cv_admin_image_reviews.notes,'fixture');
+ ctx.refreshEpoch=2;
+ assert.equal((await ctx.load(1)).length,0);
 });
