@@ -57,6 +57,10 @@ def discover_sets(headers):
 
 
 def verify_candidate(card, review, r2, bucket, set_id):
+    # Provider metadata selects a Staff printing but does not prove the
+    # uploaded pixels show its stamp. Require independent image review.
+    if re.search(r"\bstaff\b", str(card.get("card_name") or ""), re.I):
+        raise ValueError("Staff stamp requires independent image verification")
     path = str(review.get("candidate_path") or "")
     match = SAFE_PATH.fullmatch(path)
     if not match:
@@ -87,6 +91,7 @@ def approve_set(set_id, headers, r2, bucket):
     cards = importer.rows(headers)
     if not cards or len(cards) > 1000:
         raise ValueError("Missing or unexpectedly large catalog set")
+    cards = [card for card in cards if not importer.is_multi_card_listing(card)]
     reviews = importer.existing_reviews(headers, cards)
     pending = []
     for card in cards:

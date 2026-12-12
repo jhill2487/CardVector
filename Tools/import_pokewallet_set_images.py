@@ -91,9 +91,17 @@ def rejected_legacy_stamp(card,review):
             and (review or {}).get("review_status")=="rejected"
             and path.startswith("Pokemon TCG/"))
 
+def is_multi_card_listing(card):
+    """A V-UNION set-of-four listing is not one physical card image."""
+    return bool(re.search(r"\bV[ -]+UNION\b.*\bSet of 4\s*$",
+                          str(card.get("card_name") or ""), re.I))
+
+
 def unprocessed_cards(cards,reviews):
     remaining=[]
     for card in cards:
+        if is_multi_card_listing(card):
+            continue
         review=reviews.get(card["provider_id"])
         # Respect all administrator-approved matches regardless of image source.
         if card["image_status"]=="matched" or card.get("image_path") or (review and review.get("review_status")=="approved"):
@@ -142,6 +150,7 @@ def run(limit=1,delay=5.0,provider_id=None,before_request=None,*,require_staff=T
     if not cards or len(cards)>1000 or any(c["image_status"] not in
         ("pending","missing","needs_review","matched") for c in cards):
         raise RuntimeError("Set catalog missing or unexpectedly changed; no imports made")
+    cards=[c for c in cards if not is_multi_card_listing(c)]
     reviews=existing_reviews(headers,cards)
     skip_ids=set(skip_provider_ids)
     remaining=[c for c in unprocessed_cards(cards,reviews) if c["provider_id"] not in skip_ids]
