@@ -139,7 +139,7 @@ def r2_client():
         region_name="auto",config=Config(signature_version="s3v4",retries={"max_attempts":3}))
 
 def run(limit=1,delay=5.0,provider_id=None,before_request=None,*,require_staff=True,skip_provider_ids=(),
-        after_request=None):
+        after_request=None,defer_provider_ids=(),retry_provider_ids=(),on_unavailable=None):
     from pokewallet_api_budget import provider_remaining,provider_retry_time
     if not 1<=limit<=250: raise ValueError("Limit must be between 1 and 250")
     if not 0<=delay<=120: raise ValueError("Invalid delay")
@@ -156,19 +156,26 @@ def run(limit=1,delay=5.0,provider_id=None,before_request=None,*,require_staff=T
     reviews=existing_reviews(headers,cards)
     skip_ids=set(skip_provider_ids)
     remaining=[c for c in unprocessed_cards(cards,reviews) if c["provider_id"] not in skip_ids]
+    complete_queue=remaining
+    deferred_ids=set(defer_provider_ids)
+    retry_ids=set(retry_provider_ids)
+    remaining=sorted((c for c in remaining if c["provider_id"] not in deferred_ids),
+                     key=lambda c: c["provider_id"] in retry_ids)
     if provider_id:
         selected=[c for c in cards if c["provider_id"]==provider_id]
         if len(selected)!=1 or (require_staff and "staff" not in selected[0]["card_name"].lower()):
             raise RuntimeError("Selected provider ID does not identify an eligible card in this set")
         if selected[0] not in remaining:
-            raise RuntimeError("Selected card already has an image or review decision; preserve existing record")
+            raise RuntimeError("Selected card already has an image, review decision, or active cooldown")
         remaining=selected
-    print("Set "+SET_ID+" image staging: "+str(len(cards)-len(remaining))+
-          " existing reviews/matches, "+str(len(remaining))+" not yet staged")
+    cooldown_count=sum(c["provider_id"] in deferred_ids for c in complete_queue)
+    print("Set "+SET_ID+" image staging: "+str(len(cards)-len(complete_queue))+
+          " existing reviews/matches, "+str(len(complete_queue))+" unstaged, "+
+          str(cooldown_count)+" on cooldown")
     if not remaining:
-        summary={"set_id":SET_ID,"attempted":0,"remaining_unstaged":0,
+        summary={"set_id":SET_ID,"attempted":0,"remaining_unstaged":len(complete_queue),
                  "quota_remaining_day":None,"quota_remaining_hour":None,
-                 "counts":{"uploaded":0},"status":"already-staged"}
+                 "counts":{"uploaded":0},"status":"cooldown" if cooldown_count else "already-staged"}
         print(json.dumps(summary,sort_keys=True))
         return summary
     # Validate the bucket/endpoint before any extra PokéWallet image requests.
@@ -281,6 +288,11 @@ def run(limit=1,delay=5.0,provider_id=None,before_request=None,*,require_staff=T
                 counts["unavailable"]+=1
                 if after_request and (quota_remaining is None or not after_request(quota_remaining,quota_hourly)):
                     quota_remaining=quota_hourly=None
+                print(json.dumps({"image_unavailable":True,"set_id":SET_ID,
+                                  "provider_id":pid,"card_number":card["card_number"],
+                                  "http_status":exc.code,"image_size":"low"}),flush=True)
+                if on_unavailable:
+                    on_unavailable(pid,exc.code)
                 continue
             counts["errors"]+=1
             print("Image HTTP error for card "+card["card_number"]+": "+str(exc.code))

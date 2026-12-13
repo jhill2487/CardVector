@@ -472,5 +472,83 @@ class HourlyImageTests(unittest.TestCase):
         self.assertEqual(do_approve.call_count,2)
 
 
+    def test_cooldown_does_not_hide_existing_r2_matches_and_skips_only_active_misses(self):
+        old, retry, fresh, linked, staged, indexed = [card(i,"101") for i in range(1,7)]
+        other = dict(card(7,"102"),set_name="Other")
+        linked.update(image_path="alternate/independently-matched.webp",image_status="matched")
+        sources={"cv_admin_set_languages":[dict(set_id="101",language="eng",expected_card_count=6),
+                                           dict(set_id="102",language="eng",expected_card_count=1)],
+                 "cv_admin_pokewallet_catalog":[old,retry,fresh,linked,staged,indexed,other],
+                 "cv_admin_image_reviews":[dict(provider_id=staged["provider_id"],
+                                              candidate_path="other-source/staged.webp",
+                                              review_status="pending_review")],
+                 hourly.MISS_TABLE:[dict(provider_id=c["provider_id"],retry_at=when)
+                     for c,when in [(old,"2099-01-01T00:00:00Z"),
+                                    (retry,"2000-01-01T00:00:00Z"),
+                                    (indexed,"2099-01-01T00:00:00Z"),
+                                    (other,"2099-01-01T00:00:00Z")]],
+                 "cv_admin_image_import_priority":[]}
+        r2={indexed["provider_id"]:"Pokemon TCG/verified.webp"}
+        with patch.object(hourly,"records",side_effect=lambda table,*a,**kw:sources[table]), \
+             patch.object(hourly,"archive_matches",return_value=r2), \
+             patch.object(hourly,"stage_archive_reviews") as stage:
+            result=hourly.eligible_sets({},["r2"],stage_archive=True,use_cooldown=True)
+        stage.assert_called_once()
+        self.assertEqual(stage.call_args.args[-1],r2)
+        self.assertEqual(len(result),1)
+        self.assertFalse(result[0]["quick_finish"])
+        self.assertEqual(result[0]["missing"],2)
+        self.assertEqual(result[0]["cooldown_ids"],[old["provider_id"]])
+        self.assertEqual(result[0]["retry_ids"],[retry["provider_id"]])
+        self.assertEqual(result[0]["covered_ids"],[indexed["provider_id"]])
+
+    def test_provider_miss_is_logged_and_saved_without_spending_on_other_source(self):
+        from urllib.error import HTTPError
+        importer=hourly.importer
+        cards=[card(i,"1367") for i in range(1,6)]
+        cooling,retry,fresh,matched,alternate=cards
+        matched.update(image_path="other-source/approved.jpg",image_status="matched")
+        reviews={alternate["provider_id"]:dict(review_status="review_later",
+                                              candidate_path="other-source/deferred.jpg")}
+        env={name:"dummy" for name in ("SUPABASE_SERVICE_ROLE_KEY","POKEWALLET_API_KEY",
+              "R2_ACCESS_KEY_ID","R2_SECRET_ACCESS_KEY","R2_BUCKET")}
+        env["R2_ACCOUNT_ID"]="a"*32
+        errors=[HTTPError("https://example.invalid",code,"",
+                {"X-RateLimit-Remaining-Day":"90","X-RateLimit-Remaining-Hour":"90"},None)
+                for code in (404,410)]
+        after=MagicMock(return_value=True)
+        miss=MagicMock()
+        reserve=MagicMock(return_value=True)
+        with patch.dict(os.environ,env),patch.object(importer,"SET_ID","1367"), \
+             patch.object(importer,"SET_SLUG","test"),patch.object(importer,"rows",return_value=cards), \
+             patch.object(importer,"existing_reviews",return_value=reviews), \
+             patch.object(importer,"r2_client",return_value=MagicMock()), \
+             patch.object(importer.urllib.request,"urlopen",side_effect=errors) as call:
+            result=importer.run(limit=2,delay=0,before_request=reserve,after_request=after,
+                                defer_provider_ids=[cooling["provider_id"]],
+                                retry_provider_ids=[retry["provider_id"]],on_unavailable=miss)
+        self.assertEqual([req.args[0].full_url.split("/")[-1].split("?")[0]
+                          for req in call.call_args_list],[fresh["provider_id"],retry["provider_id"]])
+        self.assertEqual(miss.call_args_list[0].args,(fresh["provider_id"],404))
+        self.assertEqual(miss.call_args_list[1].args,(retry["provider_id"],410))
+        self.assertEqual(reserve.call_count,2)
+        self.assertEqual(result["remaining_unstaged"],3)
+        self.assertEqual(result["counts"]["unavailable"],2)
+
+    def test_miss_storage_has_a_bounded_retry_and_rejects_rate_limits(self):
+        from datetime import datetime,timezone
+        pid="pk_"+"a"*64
+        with patch.object(hourly.importer,"request") as rest:
+            with self.assertRaises(ValueError):
+                hourly.record_image_miss({},pid,429)
+            hourly.record_image_miss({},pid,404)
+        rest.assert_called_once()
+        args,opts=rest.call_args
+        self.assertIn(hourly.MISS_TABLE,args[0])
+        self.assertEqual(opts["method"],"POST")
+        self.assertEqual(opts["payload"]["provider_id"],pid)
+        retry=datetime.fromisoformat(opts["payload"]["retry_at"])
+        self.assertAlmostEqual((retry-datetime.now(timezone.utc)).total_seconds(),604800,delta=2)
+
 if __name__ == "__main__":
     unittest.main()
