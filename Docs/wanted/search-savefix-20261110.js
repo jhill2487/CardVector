@@ -897,7 +897,11 @@
     for(const variant of variants){
       if(!variant||!Object.hasOwn(supported,variant.type)||
         (variant.size&&variant.size!=="standard")||
-        Object.keys(variant).some(k=>!["type","size","thirdParty","variantId","pricing"].includes(k))||
+        Object.keys(variant).some(k=>!["type","size","thirdParty","variantId","pricing","foil"].includes(k))||
+        // Rainbow is a descriptor of the sole exact secret-rare product,
+        // not permission to hide another stamped/patterned variant.
+        (Object.hasOwn(variant,"foil")&&!(variant.foil==="rainbow"&&variant.type==="holo"&&
+          variants.length===1&&/^(?:secret|rainbow) rare$/i.test(c.rarity||"")))||
         String(variant.thirdParty?.tcgplayer??"")!==expected||
         d.variants?.[variant.type]===false||confirmed.has(variant.type))return null;
       confirmed.add(variant.type);

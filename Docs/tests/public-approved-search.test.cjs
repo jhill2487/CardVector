@@ -129,10 +129,11 @@ function detail(e,product=246723,n=203,type="holo",extra={}){
 test("resolves separate Umbreon 214 and 215 printings, retains exact price and canonical IDs",async()=>{
  const e214=external("swsh7-214","Umbreon VMAX","214");
  const e215=external("swsh7-215","Umbreon VMAX","215");
- const a214=canonical("pk214","Umbreon VMAX Secret","214/203",246722);
+ const a214={...canonical("pk214","Umbreon VMAX Secret","214/203",246722),rarity:"Secret Rare"};
  const a215=canonical("pk215","Umbreon VMAX Alternate Art Secret","215/203");
  const jp=canonical("pkJP","Umbreon VMAX","095/069",570557,{id:"pw:23637",name:"S6a: Eevee Heroes"});
- const ctx=resolverFixtures({[e214.id]:detail(e214,246722),[e215.id]:detail(e215)});
+ const rainbow=detail(e214,246722,203,"holo",{variants_detailed:[{type:"holo",size:"standard",foil:"rainbow",thirdParty:{tcgplayer:246722}}]});
+ const ctx=resolverFixtures({[e214.id]:rainbow,[e215.id]:detail(e215)});
  const {cards}=await run(ctx,[a214,a215,jp],[e215,e214,e214]);
  assert.deepEqual(Array.from(cards,c=>c.id),["pw:pk214","pw:pk215","pw:pkJP"]);
  assert.equal(cards[1]._cvProviderId,"pk215");
@@ -150,6 +151,7 @@ test("does not collapse missing, conflicting, differently denominated or special
   [a,detail(e,246723,203,"holo",{image:"https://assets.tcgdex.net/ja/swsh/swsh7/215"})],
   [a,detail(e,246723,203,"holo",{variants:{holo:true,firstEdition:true}})],
   [a,detail(e,246723,203,"holo",{variants_detailed:[{type:"holo",stamp:"Staff",thirdParty:{tcgplayer:246723}}]})],
+  [{...a,rarity:"Secret Rare"},detail(e,246723,203,"holo",{variants_detailed:[{type:"holo",foil:"master ball",thirdParty:{tcgplayer:246723}}]})],
   [canonical("staff","Umbreon VMAX Staff","215/203"),detail(e)],
   [canonical("ball","Umbreon VMAX Poké Ball Pattern","215/203"),detail(e)],
   [canonical("variant","Umbreon VMAX","215/203",246723,{variants:["Holofoil","Poké Ball"]}),detail(e)],
