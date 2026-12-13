@@ -44,7 +44,7 @@ jobs:
       - name: Verify public search JavaScript and approved catalog integration
         run: |
           node --check Docs/wanted/search-savefix-20261110.js
-          node --test Docs/tests/public-approved-search.test.cjs
+          node --test Docs/tests/public-approved-search.test.cjs Docs/tests/private-catalog-links.test.cjs
       - name: Test CSV-first R2 matching
         run: node --test Docs/tests/r2-artwork-test.test.cjs
 

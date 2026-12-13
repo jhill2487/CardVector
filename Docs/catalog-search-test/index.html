@@ -15,10 +15,10 @@ form.search{display:flex;gap:10px;flex-wrap:wrap;align-items:end}label{display:b
 </style></head><body>
 <header><a href="/"><img src="/assets/cardvector-twin-arrow.svg" alt="CardVector"></a><a href="/status/">Development Dashboard</a></header>
 <main><small>CARDVECTOR · ADMIN ONLY</small><h1>Private catalog search</h1>
-<p class="muted">Check English and Japanese printings before linking the catalog to public search. This preview reads the imported catalog and shows approved R2 images only. It does not spend PokéWallet quota or change wanted lists.</p>
+<p class="muted">Check English and Japanese printings before linking the catalog to public search. This preview reads the imported catalog and shows approved images or opens verified private scans in Cloudflare. It does not spend PokéWallet quota or change wanted lists.</p>
 <section id="access" class="panel"><h2>Administrator sign-in</h2><p id="access-message" role="status">Checking session…</p><form id="login" hidden>
 <label for="email">Email</label><input type="email" id="email" required autocomplete="username"><label for="password">Password</label><input type="password" id="password" required autocomplete="current-password"><button type="submit">Sign in</button></form></section>
-<div id="private" hidden><section class="panel" aria-labelledby="checks"><h2 id="checks">Try a printing check</h2><div class="cases"><button type="button" id="case-libre">Pikachu Libre</button><button type="button" id="case-stamp">Kyogre #117 promos</button><button type="button" id="case-bulba">Bulbasaur · English vs Japanese</button></div><p id="case-note" class="muted hint" role="status"></p></section>
+<div id="private" hidden><section class="panel" aria-labelledby="checks"><h2 id="checks">Try a printing check</h2><div class="cases"><button type="button" id="case-libre">Pikachu Libre</button><button type="button" id="case-stamp">Kyogre #117 promos</button><button type="button" id="case-bulba">Bulbasaur · English vs Japanese</button><button type="button" id="case-m7">Aura Seeker (M7)</button></div><p id="case-note" class="muted hint" role="status"></p></section>
 <section class="panel"><form id="search" class="search"><div style="flex:2"><label for="term">Card name starts with</label><input id="term" type="search" placeholder="Pikachu Libre" maxlength="80"></div><div><label for="language">Language</label><select id="language"><option value="both">English and Japanese</option><option value="eng">English</option><option value="jap">Japanese</option></select></div><div><label for="set">Set contains</label><input id="set" placeholder="Optional" maxlength="80"></div><div><label for="number">Exact number</label><input id="number" placeholder="001/165" maxlength="28"></div><button type="submit">Search</button></form><p id="summary" class="muted" role="status"></p></section><div id="results" class="grid"></div><div class="pager"><button id="prev" class="alt" disabled>Previous</button><span id="page">Page 1</span><button id="next" class="alt" disabled>Next</button></div></div></main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script>(()=>{'use strict';
 const $=id=>document.getElementById(id);
@@ -27,9 +27,17 @@ const PAGE=24, langName={eng:'English',jap:'Japanese'};
 const recipes={
  libre:{name:'Pikachu Libre',language:'both',sets:['1796','23908'],hint:'Expect two English Trainer Kit cards: 14/30 Non Holo and 30/30 Holo. The Japanese XY-P promo is a separate result.'},
  stamp:{name:'Kyogre',language:'eng',sets:['24451'],number:'117',hint:'Expect two Kyogre #117 results. Both are Holofoil, but only one is the Pokémon Center exclusive.'},
- bulba:{name:'Bulbasaur',language:'both',sets:['23237','23599'],hint:'Compare English 151 and Japanese Pokémon Card 151. Japanese Bulbasaur 001/165 includes distinct normal, Poké Ball and Master Ball printings.'}
+ bulba:{name:'Bulbasaur',language:'both',sets:['23237','23599'],hint:'Compare English 151 and Japanese Pokémon Card 151. Japanese Bulbasaur 001/165 includes distinct normal, Poké Ball and Master Ball printings.'},
+ m7:{language:'jap',set:'Aura Seeker',sets:['cc:japanese/aura-seeker'],hint:'Japanese Aura Seeker. Verified private image links require Cloudflare access; these are not public results.'}
 };
 const node=(tag,cls,content)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(content!==undefined)n.textContent=content;return n;};
+function privateImageLink(key){
+ if(typeof key!=='string'||!/^cards\/ja\/[a-z0-9-]+\/[a-z0-9-]+\.avif$/.test(key))return null;
+ const folder=key.slice(0,key.lastIndexOf('/')+1);
+ const account='9980436370eeb45d5278b1c53605329f';
+ return 'https://dash.cloudflare.com/'+account+'/r2/default/buckets/cardvector-jp-images/objects/'+
+   encodeURIComponent(key)+'/details?prefix='+encodeURIComponent(folder);
+}
 const literal=s=>s.replace(/[\\%_]/g,'\\$&');
 function imageUrl(path){
  if(typeof path!=='string')return null;
@@ -40,21 +48,28 @@ function imageUrl(path){
  return 'https://images.cardvector.app/archive/'+parts.map(encodeURIComponent).join('/');
 }
 let db,canRead=false,offset=0,request=0,filters=recipes.libre;
-let sets=new Map();
 function setFilters(f){filters=f;offset=0;$('term').value=f.name||'';$('language').value=f.language||'both';$('number').value=f.number||'';$('set').value=f.set||'';$('case-note').textContent=f.hint||'';search();}
 function draw(rows,count){
  const num=new Intl.NumberFormat();
  const list=$('results');list.replaceChildren();
  for(const row of rows){
   const card=node('article','card');
-  const language=langName[sets.get(String(row.set_id))]||'Language unclassified';
+  const language=langName[row.language]||'Language unclassified';
   card.append(node('strong','',row.card_name),node('div','meta',[language,row.set_name,row.card_number||'Unnumbered'].join(' · ')));
+  if(row.card_name_native&&row.card_name_native!==row.card_name){const jp=node('p','meta',row.card_name_native);jp.lang='ja';card.append(jp);}
   const finish=node('div','finishes');finish.append(node('span','muted','Catalog finishes: '));
   if(Array.isArray(row.variants)&&row.variants.length){for(const f of row.variants)finish.append(node('span','tag',String(f)));}
   else finish.append(node('span','muted','Not supplied'));
   card.append(finish);
   const url=row.image_status==='matched'?imageUrl(row.image_path):null;
-  if(url){
+  const privateUrl=row.source==='cardcorpus'&&row.image_status==='private_linked'
+   ?privateImageLink(row.private_r2_key):null;
+  if(privateUrl){
+    const state=node('p','art-state muted','Verified private scan · CardCorpus');
+    const link=node('a','','Open private scan');link.href=privateUrl;
+    link.target='_blank';link.rel='noopener noreferrer';
+    card.append(state,link);
+  }else if(url){
     const state=node('p','art-state muted','Approved catalog image');
     const img=node('img','catalog-image');img.alt=row.card_name+' — '+row.set_name;img.loading='lazy';img.decoding='async';
     img.onerror=()=>{img.remove();state.textContent='Approved image could not load';};
@@ -67,25 +82,13 @@ function draw(rows,count){
  $('summary').textContent=num.format(count)+' imported '+(count===1?'result':'results');$('page').textContent='Page '+(Math.floor(offset/PAGE)+1);
  $('prev').disabled=offset===0;$('next').disabled=offset+PAGE>=count;
 }
-async function loadLanguages(){
- const out=new Map();const size=250;
- for(let start=0;start<5000;start+=size){
-  const {data,error}=await db.from('cv_admin_set_languages').select('set_id,language').order('set_id').range(start,start+size-1);
-  if(error)throw error;
-  for(const r of data||[])if(langName[r.language])out.set(String(r.set_id),r.language);
-  if(!data||data.length<size)return out;
- }
- throw Error('Set directory could not be loaded completely');
-}
 async function search(){
  if(!canRead)return;
  const current=++request,f=filters;$('summary').textContent='Searching the private catalog…';$('prev').disabled=true;$('next').disabled=true;
- let query=db.from('cv_admin_pokewallet_catalog').select('provider_id,set_id,set_name,card_name,card_number,variants,image_status,image_path',{count:'exact'});
- const allowed=f.sets|| (f.language==='both'?null:[...sets].filter(([,lang])=>lang===f.language).map(([id])=>id));
- const scoped=allowed?.filter(id=>f.language==='both'||sets.get(id)===f.language);
- if(scoped&&!scoped.length){draw([],0);return;}
- if(scoped)query=query.in('set_id',scoped);
- if(f.name)query=query.ilike('card_name',literal(f.name)+'%');
+ let query=db.from('cv_admin_catalog_preview').select('source,provider_id,set_id,set_name,language,card_name,card_name_native,card_number,variants,image_status,image_path,private_r2_key',{count:'exact'});
+ if(f.language!=='both')query=query.eq('language',f.language);
+ if(f.sets?.length)query=query.in('set_id',f.sets);
+ if(f.name)query=query.ilike(/[\u3040-\u30ff\u3400-\u9fff]/u.test(f.name)?'card_name_native':'card_name',literal(f.name)+'%');
  if(f.set)query=query.ilike('set_name','%'+literal(f.set)+'%');
  if(f.number)query=query.eq('card_number',f.number);
  try{
@@ -99,7 +102,6 @@ async function authorized(){
  const {data,error}=await db.auth.getUser();const user=data?.user;
  if(error||!user||String(user.email||'').toLowerCase()!==admin||!user.email_confirmed_at){$('login').hidden=false;$('access-message').textContent='Sign in with your verified CardVector administrator account.';return;}
  try{
-  sets=await loadLanguages();if(!sets.size)throw Error('The set directory is not visible to this account');
   canRead=true;$('access').hidden=true;$('private').hidden=false;setFilters(recipes.libre);
  }catch(e){$('access-message').textContent='Private catalog unavailable: '+(e?.message||'Request failed');}
 }
