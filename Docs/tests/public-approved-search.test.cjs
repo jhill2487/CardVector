@@ -34,7 +34,7 @@ test("unverified artwork is excluded from the public card source",()=>{
  assert.doesNotMatch(source,/from\("cv_admin_pokewallet_catalog"\)/);
  assert.doesNotMatch(source,/POKEWALLET_API_KEY/);
  assert.doesNotMatch(page,/id="wanted-build"|Search build:/);
- assert.match(page,/search-savefix-20261110\.js\?v=20261213-printing-identity/);
+ assert.match(page,/search-savefix-20261110\.js\?v=20261213-viewport-results/);
 });
 
 test("compact search presents pricing without presenting import diagnostics",()=>{
@@ -210,4 +210,70 @@ test("set-filtered bulk wanted requests preserve every card's exact identity and
  assert.match(source,/insert\(requests\.map\(request=>\(\{\.\.\.request,user_id:user\.id\}\)\)\)/);
  assert.match(source,/batchCards\.clear\(\)/);
  assert.match(source,/batchCards\.size>=99/);
+});
+
+test("viewport paging preserves total, order and batch checks without requesting offscreen artwork",()=>{
+ const nodes=new Map();
+ const mk=(type="div")=>({
+  type,children:[],dataset:{},events:{},
+  append(...list){for(const item of list){if(item?.type==="fragment")this.children.push(...item.children);else this.children.push(item);}},
+  replaceChildren(){this.children=[];},
+  setAttribute(key,value){this[key]=value;},
+  addEventListener(key,value){this.events[key]=value;},
+  focus(){this.focused=true;},
+ });
+ for(const id of ["results","result-count","more-results"])nodes.set(id,mk());
+ const observed=[],hydrated=[];
+ const context={
+  document:{createElement:mk,createTextNode:text=>text,createDocumentFragment:()=>mk("fragment")},
+  $:id=>nodes.get(id),results:nodes.get("results"),matches:[],visible:0,
+  setNames:new Map([["pw:1","Test set"]]),setLabels:new Map(),
+  setIdFor:c=>c.set.id,isApprovedCard:()=>true,approvedFinishKeys:()=>["holo"],finishNames:{holo:"Holo"},marketLine:()=>"",
+  batchIsActive:()=>true,batchCards:new Map([["pw:card27",{}]]),batchKey:c=>c.id,
+  tileObserver:{observe:tile=>observed.push(tile)},waitingTiles:new Map(),hydrateTiles:items=>hydrated.push(items),
+  updateBatchVisibility:()=>{},clearTileObservers:()=>{},
+ };
+ const start=source.indexOf("  const RESULT_PAGE_SIZE=");
+ const end=source.indexOf("  function comparableSetName(",start);
+ vm.runInNewContext(source.slice(start,end)+";this.renderCards=render;",context);
+ const cards=Array.from({length:31},(_,i)=>({id:"pw:card"+i,localId:String(i),name:"Card "+i,set:{id:"pw:1"}}));
+ const grid=nodes.get("results"),more=nodes.get("more-results");
+ context.renderCards(cards);
+ assert.equal(grid.children.length,24);
+ assert.equal(observed.length,24);
+ assert.equal(hydrated.length,0);
+ assert.equal(grid.children[0].children[0].children[0].type,"span");
+ assert.equal(nodes.get("result-count").textContent,"31 matching cards");
+ assert.equal(more.hidden,false);
+ more.events.click();
+ const titles=grid.children.map(row=>row.children[0].children[1].textContent);
+ assert.deepEqual(titles,cards.map(c=>c.name));
+ assert.equal(grid.children[24].children[0].focused,true);
+ assert.equal(grid.children[27].children[1].children[0].checked,true);
+ assert.equal(more.hidden,true);
+ context.renderCards(cards);
+ assert.equal(grid.children.length,31);
+});
+
+test("tile hydration batches only visible missing artwork lookups",async()=>{
+ const start=source.indexOf("  const waitingTiles");
+ const end=source.indexOf("  let activeVariantLoads",start);
+ const fallbacks=[],variants=[],shown=[];
+ const context={
+  IntersectionObserver:class { constructor(callback){this.callback=callback;}observe(){}unobserve(){} },
+  isApprovedCard:c=>c.approved,picture:c=>c.id,supabaseClient:{},
+  attachPokewalletGapImages:async cards=>fallbacks.push(cards.map(c=>c.id)),
+  enqueueVariant:c=>variants.push(c.id),setLabels:new Map()
+ };
+ vm.runInNewContext(source.slice(start,end)+";this.observer=tileObserver;this.tiles=waitingTiles;",context);
+ const fixture=(id,info)=>{const button={};context.tiles.set(button,{button,card:{id,...info},art:{isConnected:true,replaceWith:s=>shown.push(s)}});return button;};
+ const a=fixture("direct",{image:"https://example.test/a",approved:false});
+ const b=fixture("gap",{approved:false});
+ const c=fixture("offscreen",{approved:false});
+ context.observer.callback([{target:a,isIntersecting:true},{target:b,isIntersecting:true},{target:c,isIntersecting:false}]);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(variants,["direct","gap"]);
+ assert.deepEqual(fallbacks.map(items=>Array.from(items)),[["gap"]]);
+ assert.deepEqual(shown,["direct","gap"]);
+ assert.equal(context.tiles.has(c),true);
 });

@@ -445,19 +445,45 @@
       : "Only finishes documented for this exact card can be selected.";
   }
   const pendingVariants = [];
-  // Request additional card finish metadata only when a result enters the
-  // viewport, rather than fetching every result at once.
-  const variantObserver = typeof IntersectionObserver === "function"
+  // Defer artwork fallbacks and finish details together until the tile is
+  // near the viewport. The first page is still selectable before either.
+  const waitingTiles = new Map();
+  const tileObserver = typeof IntersectionObserver === "function"
     ? new IntersectionObserver(entries => {
-      for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
-        variantObserver.unobserve(entry.target);
-        const task = waitingVariants.get(entry.target);
-        waitingVariants.delete(entry.target);
-        if (task) enqueueVariant(task.card, task.label);
+      const ready=[];
+      for(const entry of entries){
+        if(!entry.isIntersecting)continue;
+        tileObserver.unobserve(entry.target);
+        const tile=waitingTiles.get(entry.target);
+        waitingTiles.delete(entry.target);
+        if(tile)ready.push(tile);
       }
-    }, {rootMargin:"250px"}) : null;
-  const waitingVariants = new Map();
+      hydrateTiles(ready);
+    },{rootMargin:"160px"}) : null;
+  function hydrateTiles(tiles){
+    const needsGap=[];
+    const showArt=tile=>{
+      if(tile.art.isConnected)tile.art.replaceWith(picture(tile.card));
+    };
+    for(const tile of tiles){
+      if(!tile.art.isConnected)continue;
+      const external=isApprovedCard(tile.card)?tile.card._cvArtworkCard:tile.card;
+      if(external&&!external.image&&!external._cvFallbackImage&&supabaseClient)needsGap.push([external,tile]);
+      else showArt(tile);
+      if(!isApprovedCard(tile.card))enqueueVariant(tile.card,tile.finish);
+    }
+    if(needsGap.length){
+      const cards=[...new Map(needsGap.map(([card])=>[card.id,card])).values()];
+      attachPokewalletGapImages(cards).catch(()=>{}).finally(()=>{
+        for(const [,tile] of needsGap)showArt(tile);
+      });
+    }
+  }
+  function clearTileObservers(){
+    if(tileObserver)for(const tile of waitingTiles.keys())tileObserver.unobserve(tile);
+    waitingTiles.clear();
+    setLabels.clear();
+  }
   let activeVariantLoads = 0;
   function variantLabel(details) {
     const info=finishInfo(details);
@@ -484,8 +510,7 @@
         // Brief search records sometimes omit images; full details may supply them.
         if(details.image && !task.card.image){
           task.card.image=details.image;
-          const frame=task.label.parentElement;
-          const placeholder=frame?.querySelector(".placeholder");
+          const placeholder=task.label.parentElement?.querySelector(".placeholder:not([data-deferred-art])");
           if(placeholder)placeholder.replaceWith(picture(task.card));
         }
         task.card._cvDetails=details;
@@ -674,14 +699,19 @@
   }
   $("batch-submit").addEventListener("click",submitBatch);
 
-  function renderNext() {
-    const end = matches.length;
+  const RESULT_PAGE_SIZE=24;
+  function renderNext(minimum=RESULT_PAGE_SIZE) {
+    const end=Math.min(matches.length,visible+minimum);
     const fragment = document.createDocumentFragment();
-    const variantLabels = [];
+    const tiles = [];
     for (; visible < end; visible++) {
       const card = matches[visible];
       const button = document.createElement("button"); button.type = "button"; button.className = "card";
-      button.append(picture(card));
+      const art=document.createElement("span");
+      art.className="placeholder";
+      art.dataset.deferredArt="";
+      art.setAttribute("aria-hidden","true");
+      button.append(art);
       const setId=setIdFor(card);
       const name = document.createElement("strong");
       name.textContent=card.name;
@@ -724,28 +754,28 @@
         tile.append(button,select);
         fragment.append(tile);
       }else fragment.append(button);
-      // Fetch finishes only for the visible page of results.
-      variantLabels.push({card,finish});
+      tiles.push({button,card,art,finish});
     }
     results.append(fragment);
-    for (const {card,finish} of variantLabels) {
-      if (variantObserver) {
-        waitingVariants.set(finish,{card,label:finish});
-        variantObserver.observe(finish);
-      } else enqueueVariant(card,finish);
-    }
-    $("result-count").textContent = matches.length + " matching cards";
-    $("more-results").hidden = true;
+    if(tileObserver){
+      for(const tile of tiles){
+        waitingTiles.set(tile.button,tile);
+        tileObserver.observe(tile.button);
+      }
+    }else hydrateTiles(tiles);
+    $("result-count").textContent=matches.length+" matching cards";
+    $("more-results").hidden=visible>=matches.length;
+    return tiles[0]?.button;
   }
+  $("more-results").addEventListener("click",()=>renderNext()?.focus());
   function render(cards) {
     updateBatchVisibility();
-    if (variantObserver) {
-      for (const element of waitingVariants.keys()) variantObserver.unobserve(element);
-      waitingVariants.clear();
-    }
+    const previousCount=cards===matches?visible:0;
+    clearTileObservers();
     matches = cards; visible = 0; results.replaceChildren(); $("result-count").textContent = "";
+    $("more-results").hidden=true;
     if (!cards.length) { const empty = document.createElement("p"); empty.className = "empty"; empty.textContent = "No cards found. Check spelling or try a shorter name."; results.append(empty); return; }
-    renderNext();
+    renderNext(Math.max(RESULT_PAGE_SIZE,previousCount));
   }
   function comparableSetName(name){
     return String(name||"").replace(/^[A-Za-z]{1,6}[0-9]{0,3}:\s*/,"")
@@ -1020,14 +1050,17 @@
         if(resolved.complete)cache.set(cacheKey,{cards,message});
         render(cards);feedback(message);return;
       }
-      await pocketCatalog;
-      if(chosenSet&&pocketSetIds.has(chosenSet.toLowerCase()))throw Error("Digital-only set excluded");
+      if(chosenSet){
+        await pocketCatalog;
+        if(pocketSetIds.has(chosenSet.toLowerCase()))throw Error("Digital-only set excluded");
+      }
       const params=new URLSearchParams();
       if(field==="name"&&query)params.set("name",query);
       if(field==="illustrator"&&query)params.set("illustrator",query);
       if(chosenSet)params.set("set",chosenSet);
       let skipExternal=false;
       if(field==="set"&&!chosenSet){
+        await setNamesReady;
         const targets=[...setNames.entries()].filter(([id,name])=>
           !id.startsWith(PW_SET_PREFIX)&&name.toLowerCase().includes(query.toLowerCase()))
           .map(([id])=>id);
@@ -1060,21 +1093,18 @@
           external=[];
         }
       }
-      const approved=await approvedPromise;
+      const [approved]=await Promise.all([approvedPromise,pocketCatalog,setNamesReady]);
       if(id!==requestId)return;
       if(approved===null&&externalError)throw Error("Both card catalogs unavailable");
       const validExternal=external.filter(c=>c&&typeof c.id==="string"&&typeof c.name==="string"&&isPhysicalCard(c));
-      await attachPokewalletGapImages(validExternal);
-      if(id!==requestId)return;
-      let datesIncomplete=false;
-      if(validExternal.length&&!browseSet){
-        feedback("Checking set release dates…");
-        datesIncomplete=await resolveReleaseDates(validExternal,searchController.signal,id);
-        if(id!==requestId)return;
-      }
-      await setNamesReady;
-      if(id!==requestId)return;
-      const {cards,complete}=await resolveDuplicateSearchCards(approved||[],validExternal,searchController.signal);
+      // Both computations gate the stable result order, but neither depends
+      // on the other. Artwork lookup belongs to viewport hydration instead.
+      if(validExternal.length&&!browseSet)feedback("Checking set release dates…");
+      const [{cards,complete},datesIncomplete]=await Promise.all([
+        resolveDuplicateSearchCards(approved||[],validExternal,searchController.signal),
+        validExternal.length&&!browseSet
+          ?resolveReleaseDates(validExternal,searchController.signal,id):false
+      ]);
       if(id!==requestId)return;
       const sorted=browseSet?cards.sort(cardNumberCompare):cards.sort(compareByReleaseDate);
       const message=sorted.length
@@ -1283,6 +1313,10 @@
     input.placeholder = selected === "illustrator" ? "Try Mitsuhiro Arita" : selected === "set" ? "Try Evolving Skies" : "Try Umbreon VMAX or Charizard";
     const matchSection = results.closest('section[aria-label="Matching cards"]');
     if (matchSection) matchSection.hidden = false;
+    clearTimeout(debounce);
+    controller?.abort();
+    ++requestId;
+    clearTileObservers();
     input.value = ""; results.replaceChildren(); $("result-count").textContent = ""; $("more-results").hidden = true;
     feedback(selected === "set" ? "Choose a set or enter its name." : "Enter at least 2 characters to search.");
   }
@@ -1299,7 +1333,7 @@
     clearTimeout(debounce);
     if (controller) controller.abort();
    
-    if (query.length < 2 && !setFilter.value) { ++requestId; results.replaceChildren(); $("result-count").textContent = ""; $("more-results").hidden = true; feedback("Enter at least 2 characters, or select a set."); return; }
+    if (query.length < 2 && !setFilter.value) { ++requestId; clearTileObservers(); results.replaceChildren(); $("result-count").textContent = ""; $("more-results").hidden = true; feedback("Enter at least 2 characters, or select a set."); return; }
     if (cache.has([mode.value,query.toLocaleLowerCase(),setFilter.value].join("|"))) { search(query.toLocaleLowerCase()); return; }
     feedback("Searching…");
     debounce = setTimeout(() => search(query.toLocaleLowerCase()), 220);
