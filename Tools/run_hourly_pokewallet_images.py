@@ -254,6 +254,38 @@ def archive_matches(cards, keys, languages):
                 if (languages.get(parent_id) or {}).get("language")=="eng":
                     parent_folders={f for f in set_slugs(groups[parent_id][0]["set_name"])
                                     if folds[f]=={parent_id}}
+        # A Shiny Vault catalog is also a separate printing series. Reuse
+        # its exact parent folder only when approved parent cards establish a
+        # single set code in that folder. A named SV-prefixed file is required;
+        # numeric base cards and identically named cards in other sets cannot
+        # establish a match.
+        vault_scopes=set()
+        vault=re.fullmatch(r"(.+): Shiny Vault",set_name,re.I)
+        if vault:
+            parents=named_groups[slug(vault.group(1))]
+            if len(parents)==1:
+                parent_id=next(iter(parents))
+                if (languages.get(parent_id) or {}).get("language")=="eng":
+                    parent=groups[parent_id]
+                    allowed={f for f in set_slugs(parent[0]["set_name"]) if folds[f]=={parent_id}}
+                    anchors=set()
+                    for anchor in parent:
+                        path=(anchor.get("image_path") or "").removeprefix("archive/")
+                        number=canon_number(anchor.get("card_number"))
+                        item=folder_and_filename(path)
+                        if (anchor.get("image_status")!="matched" or not item
+                            or item[0] not in ("english","set-archive")
+                            or not re.fullmatch(r"\d+",number)):
+                            continue
+                        folder=slug(item[1])
+                        if folder not in allowed:
+                            continue
+                        anchors.update((folder,code) for code,name,indexed_path
+                                       in indexed.get((folder,number),[])
+                                       if indexed_path==path and name
+                                       and name.replace("-","") in archive_name_variants(anchor))
+                    if len(anchors)==1:
+                        vault_scopes=anchors
         number_counts=collections.Counter(canon_number(c.get("card_number")) for c in group
                                           if not importer.is_non_image_listing(c))
         for card in group:
@@ -269,14 +301,14 @@ def archive_matches(cards, keys, languages):
             literal_name = (sid, card.get("card_number"), slug(name)) in BASE_SET_LITERAL_NAMES
             if not number or number_counts[number] != 1 or (SPECIAL.search(name) and not literal_name):
                 continue
-            if len(codes)!=1:
-                continue
             scan_folders=folders | (parent_folders if re.fullmatch(r"tg\d+",number) else set())
-            matches=[(name,path,folder) for folder in scan_folders
+            scopes={(folder,next(iter(codes))) for folder in scan_folders} if len(codes)==1 else set()
+            vault_scopes_for_card=vault_scopes if re.fullmatch(r"sv\d+",number) else set()
+            matches={(name,path,folder) for folder,required_code in scopes | vault_scopes_for_card
                      for code,name,path in indexed.get((folder,number),[])
-                     if code in codes]
+                     if code==required_code}
             if len(matches)==1:
-                name,path,folder=matches[0]
+                name,path,folder=next(iter(matches))
                 if ((not named_only and not name and folder in folders)
                         or (name and name.replace("-","") in archive_name_variants(card))):
                     covered[pid]=path
