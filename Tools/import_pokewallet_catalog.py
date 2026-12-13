@@ -18,6 +18,16 @@ from pathlib import Path
 
 BASE = "https://api.pokewallet.io"
 PAGE_SIZE = 200
+CODE_CARD_NAME = re.compile(r"^\s*(?:(?:online|digital)\s+)?code[\s-]*card(?:[\s\W]|$)", re.I)
+
+
+def is_code_card_name(name):
+    return bool(CODE_CARD_NAME.match(str(name or "")))
+
+
+def is_code_card_row(row):
+    info = row.get("card_info") if isinstance(row, dict) else None
+    return isinstance(info,dict) and any(is_code_card_name(info.get(k)) for k in ("clean_name","name"))
 
 def save_atomic(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -73,6 +83,8 @@ def normalize_card(row, set_row):
         return None
     info = row.get("card_info") or {}
     if not isinstance(info, dict) or info.get("product_type") == "sealed":
+        return None
+    if is_code_card_row(row):
         return None
     name = info.get("clean_name") or info.get("name")
     identity = str(row.get("id") or "").strip()

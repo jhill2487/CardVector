@@ -12,6 +12,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from import_pokewallet_catalog import is_code_card_name
 
 SET_ID="24461"
 SET_SLUG="mega-evolution-energies"
@@ -97,10 +98,14 @@ def is_multi_card_listing(card):
                           str(card.get("card_name") or ""), re.I))
 
 
+def is_non_image_listing(card):
+    return is_multi_card_listing(card) or is_code_card_name(card.get("card_name"))
+
+
 def unprocessed_cards(cards,reviews):
     remaining=[]
     for card in cards:
-        if is_multi_card_listing(card):
+        if is_non_image_listing(card):
             continue
         review=reviews.get(card["provider_id"])
         # Respect all administrator-approved matches regardless of image source.
@@ -152,7 +157,7 @@ def run(limit=1,delay=5.0,provider_id=None,before_request=None,*,require_staff=T
     if not cards or len(cards)>1000 or any(c["image_status"] not in
         ("pending","missing","needs_review","matched") for c in cards):
         raise RuntimeError("Set catalog missing or unexpectedly changed; no imports made")
-    cards=[c for c in cards if not is_multi_card_listing(c)]
+    cards=[c for c in cards if not is_non_image_listing(c)]
     reviews=existing_reviews(headers,cards)
     skip_ids=set(skip_provider_ids)
     remaining=[c for c in unprocessed_cards(cards,reviews) if c["provider_id"] not in skip_ids]

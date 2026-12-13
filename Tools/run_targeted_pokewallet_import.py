@@ -12,6 +12,7 @@ import time
 import urllib.parse
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
+from import_pokewallet_catalog import is_code_card_row
 from run_daily_pokewallet_import import (
     Store, api_json, normalize_card, PW_URL, MANUAL_TOPUP_CAP,
     MANUAL_DAILY_CEILING, PAGE_SIZE, INTERVAL_SECONDS, provider_language
@@ -84,21 +85,10 @@ def run_targeted(state,store,fetch,now=None,set_id="23353",expected=245):
     if sum(map(len,pages))!=total:
         raise RuntimeError("Target provider pages were incomplete or exceeded declared total")
     rows=build_catalog_rows(pages,match)
-    # PokéWallet counts nine digital code cards as cards in the regular
-    # 30th Celebration set. CardVector imports physical cards only.
-    physical_expected=expected
-    if set_id=="24722":
-        excluded_code=[]
-        for items in pages:
-            for item in items:
-                info=item.get("card_info") if isinstance(item,dict) else None
-                if not isinstance(info,dict):continue
-                name=str(info.get("clean_name") or info.get("name") or "")
-                if info.get("product_type")=="card" and not info.get("card_number") and name.startswith("Code Card "):
-                    excluded_code.append(item)
-        if len(excluded_code)!=9:
-            raise RuntimeError("Expected exactly nine unnumbered digital code cards; no catalog writes")
-        physical_expected=expected-9
+    # The complete provider page sequence includes code inserts in card_count.
+    # Subtract only positive code identities; other normalization gaps still fail.
+    excluded_code=sum(is_code_card_row(item) for page in pages for item in page)
+    physical_expected=expected-excluded_code
     if len(rows)!=physical_expected:
         categories={}
         examples=[]

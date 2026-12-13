@@ -91,7 +91,7 @@ def approve_set(set_id, headers, r2, bucket):
     cards = importer.rows(headers)
     if not cards or len(cards) > 1000:
         raise ValueError("Missing or unexpectedly large catalog set")
-    cards = [card for card in cards if not importer.is_multi_card_listing(card)]
+    cards = [card for card in cards if not importer.is_non_image_listing(card)]
     reviews = importer.existing_reviews(headers, cards)
     pending = []
     for card in cards:

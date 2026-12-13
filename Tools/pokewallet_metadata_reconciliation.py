@@ -27,6 +27,13 @@ def catalog_counts(fetch_page):
         offset += len(rows)
 
 
+def physical_card_count(item, excluded):
+    count=item.get("card_count")
+    if not isinstance(count,int):
+        return None
+    return max(0,count-int(excluded.get(str(item.get("set_id")),0)))
+
+
 def build_queue(state, counts, day, reset_retries=False):
     """Reconcile provider printing counts against unique catalog rows.
 
@@ -40,7 +47,7 @@ def build_queue(state, counts, day, reset_retries=False):
     for index, item in enumerate(state.get("sets") or []):
         key = str(item.get("set_id") or "")
         language = item.get("language")
-        expected = item.get("card_count")
+        expected = physical_card_count(item,state.get("code_card_counts") or {})
         if (language not in ("eng", "jap") or
                 "energies" in str(item.get("name") or "").lower() or
                 key in deferred or not isinstance(expected, int) or expected <= 0):

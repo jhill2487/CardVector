@@ -17,6 +17,16 @@ def card(num, set_id, status="missing", path=None):
 
 
 class HourlyImageTests(unittest.TestCase):
+    def test_code_card_does_not_block_or_consume_image_quota(self):
+        physical=card(1,"101")
+        code=dict(card(2,"101"),card_name="Code Card Booster Pack",card_number=None)
+        sources={"cv_admin_set_languages":[dict(set_id="101",language="eng",expected_card_count=2)],
+                 "cv_admin_pokewallet_catalog":[physical,code],"cv_admin_image_reviews":[],
+                 "cv_admin_image_import_priority":[]}
+        with patch.object(hourly,"records",side_effect=lambda table,*a,**kw:sources[table]):
+            self.assertEqual(hourly.eligible_sets({})[0]["missing"],1)
+        self.assertEqual(hourly.importer.unprocessed_cards([physical,code],{}),[physical])
+
     def test_numberless_v_union_bundles_do_not_block_single_card_imports(self):
         single=dict(card(1,"2545"),card_name="Gengar SWSH241 Prerelease Staff",
                     card_number="SWSH241")

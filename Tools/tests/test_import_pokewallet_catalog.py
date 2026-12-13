@@ -6,6 +6,14 @@ mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 
 class ImporterTests(unittest.TestCase):
+    def test_filters_code_titles_even_with_a_number_but_preserves_unnumbered_printings(self):
+        group={"set_id":"30","name":"Test"}
+        for title in ("Code Card booster","Digital Code Card: deck","Online code-card promo"):
+            fixture={"id":"pk_code","card_info":{"name":title,"clean_name":"Gift","card_number":"1"}}
+            self.assertIsNone(mod.normalize_card(fixture,group))
+        physical={"id":"pk_print","card_info":{"name":"Pikachu e-Reader Promo","card_number":None}}
+        self.assertIsNotNone(mod.normalize_card(physical,group))
+
     def test_newest_dated_sets_first(self):
         sets = [
             {"name":"Promo 2024","release_date":"","source_position":0},

@@ -11,6 +11,25 @@ def card(n):
     return {"id":"pk_"+str(n),"card_info":{"name":"Pikachu","card_number":str(n),"product_type":"card"}}
 
 class DailyTests(unittest.TestCase):
+    def test_code_card_is_skipped_across_page_resume_and_reconciliation(self):
+        state=mod.make_state()
+        state.update({"directory_enriched":True,
+                      "sets":[{"set_id":"30","name":"Example","language":"eng","card_count":3}]})
+        code={"id":"pk_code","card_info":{"name":"Code Card Example","product_type":"card"}}
+        # It can be placed after a partial page is checkpointed.
+        def fetch(_):
+            return {"set":{"set_id":"30","total_cards":3},"cards":[card(1),code,card(2)]}
+        writes=[]
+        def write(_,rows):
+            writes.extend(r["provider_id"] for r in rows)
+        mod.step(state,fetch,write,cap=1,day="2026-12-13")
+        self.assertEqual(writes,["pk_1"])
+        mod.step(state,fetch,write,cap=3,day="2026-12-13")
+        self.assertEqual(writes,["pk_1","pk_2"])
+        self.assertEqual(state["code_card_counts"],{"30":1})
+        self.assertEqual(mod.build_queue(state,{"30":2},"2026-12-13")["missing_printings"],0)
+        self.assertEqual(mod.build_queue(state,{"30":1},"2026-12-13")["missing_printings"],1)
+
     def test_404_preserves_mid_page_cursor_and_does_not_block_next_set(self):
         state=mod.make_state()
         state.update({"directory_enriched":True,"next_page":2,"next_offset":1,
