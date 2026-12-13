@@ -114,6 +114,38 @@ class HourlyImageTests(unittest.TestCase):
         got=hourly.archive_matches([parent,gallery,wrong],keys,languages)
         self.assertEqual(got,{gallery["provider_id"]:keys[0].removeprefix("archive/")})
 
+    def test_shiny_vault_requires_exact_parent_approved_code_and_embedded_name(self):
+        base="archive/Pokemon TCG/Pokemon TCG/shining-fates/"
+        anchor=base+"en_US-SF-001-yanma.jpg"
+        parent=dict(card(1,"2754","matched",anchor.removeprefix("archive/")),
+                    set_name="Shining Fates",card_name="Yanma")
+        vault=lambda n,name,number: dict(card(n,"2781"),set_name="Shining Fates: Shiny Vault",
+                                          card_name=name,card_number=number)
+        wanted=vault(2,"Thievul","SV082/SV122")
+        other=vault(3,"Nickit","SV081/SV122")
+        bare=vault(4,"Eternatus V","SV121/SV122")
+        wrong=vault(5,"Obstagoon","SV080/SV122")
+        normal=vault(6,"Thievul","083/072")
+        staff=vault(7,"Thievul Staff","SV084/SV122")
+        expected=base+"en_US-SF-SV082-thievul.jpg"
+        keys=[anchor,expected,base+"en_US-OTHER-SV081-nickit.jpg",base+"sf_en_sv121_std.jpg",
+              base+"en_US-SF-SV080-cursola.jpg",base+"en_US-SF-083-thievul.jpg",
+              base+"en_US-SF-SV084-thievul_staff.jpg",
+              "archive/Pokemon TCG/Pokemon TCG/hidden-fates/en_US-SF-SV082-thievul.jpg"]
+        languages={sid:{"language":"eng"} for sid in ("2754","2781")}
+        rows=[parent,wanted,other,bare,wrong,normal,staff]
+        self.assertEqual(hourly.archive_matches(rows,keys,languages)[wanted["provider_id"]],
+                         expected.removeprefix("archive/"))
+        disallowed={c["provider_id"] for c in [other,bare,wrong,normal,staff]}
+        self.assertFalse(disallowed & hourly.archive_coverage(rows,keys,languages))
+        for no_proof in ([wanted],[dict(parent,image_status="pending"),wanted],
+                         [parent,dict(parent,set_id="duplicate-parent"),wanted],
+                         [parent,wanted,vault(8,"Thievul Reverse Holo","SV082/SV122")]):
+            self.assertNotIn(wanted["provider_id"],hourly.archive_coverage(no_proof,keys,languages))
+        self.assertNotIn(wanted["provider_id"],hourly.archive_coverage(rows,keys[1:],languages))
+        self.assertNotIn(wanted["provider_id"],hourly.archive_coverage(
+            rows,keys+[base+"en_US-SF-SV082-thievul.webp"],languages))
+
     def test_archive_staging_preserves_claims_and_inserts_pending_only(self):
         cards=[card(n,"3040") for n in range(1,5)]
         a,b,c,d=[row["provider_id"] for row in cards]
