@@ -23,7 +23,8 @@ test("only saves private reviews and does not publish to search",()=>{
  for(const word of ["approved","rejected","keep_missing","pending_review"])assert.match(page,new RegExp(word));
  assert.match(page,/public search remains unchanged|No public search change|Public search unchanged/i);
  assert.doesNotMatch(page,/service_role|SUPABASE_SERVICE_ROLE_KEY/);
- assert.doesNotMatch(page,/localStorage\.setItem/);
+ assert.match(page,/localStorage\.setItem\(bulkStorageKey\(\),JSON\.stringify\(\{request_id:request\.request_id\}\)\)/);
+ assert.doesNotMatch(page,/localStorage\.setItem[^\n]*(?:candidate_path|provider_id)/);
  assert.match(page,/onConflict:"provider_id"/);
 });
 test("image URL is restricted to verified R2 archive paths, and CardUploader is reference-only",()=>{
@@ -55,10 +56,11 @@ test("review approvals synchronize to private catalog with exclusive R2 path own
  assert.doesNotMatch(sql,/update public\.cv_wants|update public\.wanted_cards/i);
 });
 
-test("approved artwork renders in original image area without a second preview",()=>{
- assert.match(page,/const savedImage=review\?\.candidate_path\|\|card\.image_path/);
+test("approved art uses the main preview; a rejected candidate is not reused",()=>{
+ assert.match(page,/rejectedImage=review\?\.review_status==="rejected"/);
+ assert.match(page,/savedImage=rejectedImage\?card\.image_path:\(review\?\.candidate_path\|\|card\.image_path\)/);
+ assert.match(page,/if\(savedImage&&!uploadedCandidate\)showCardImage\(visual,savedImage/);
  assert.match(page,/showCardImage\(visual,path,card\.card_name\+" "\+card\.card_number\)/);
- assert.match(page,/if\(value!=="approved"\)await refresh\(\)/);
 });
 test("mobile admin can enlarge candidate and approved artwork",()=>{
  assert.match(page,/<dialog id="image-zoom"/);
@@ -72,9 +74,9 @@ test("pending catalog entries can be reviewed and set menu distinguishes pending
  assert.match(page,/<option value="pending">Pending images<\/option>/);
  assert.match(page,/\["pending","missing","needs_review","matched"\]\.includes\(filter\)/);
  assert.match(page,/async function stagedReviewSetCounts\(\)/);
- assert.match(page,/cv_admin_pokewallet_catalog!inner\(set_id\)/);
- assert.match(page,/s\.staged_count\+" R2 images to review"/);
- assert.match(page,/stagedR2/);
+ assert.match(page,/cv_admin_pokewallet_catalog!inner\(set_id,image_status\)/);
+ assert.match(page,/\.in\("review_status",\["pending_review","deferred"\]\)/);
+ assert.match(page,/stagedReview\(review\)/);
  assert.doesNotMatch(page,/fullyStagedPokewalletSet/);
 });
 test("unmapped sets require a selected indexed R2 folder for first approval",()=>{
@@ -114,7 +116,7 @@ test("unindexed bulk matching verifies existence before accepting files",()=>{
 test("same-set same-number printings can reuse artwork without merging finish identity",()=>{
  assert.match(page,/function claimedByDifferentSet\(path,setId,cardNumber\)/);
  assert.match(page,/ownerSet!==String\(setId\)\|\|\(cardNumber!=null&&ownerNumber!==String\(cardNumber\)\)/);
- assert.match(page,/lookupByProviderIds\("cv_admin_pokewallet_catalog","provider_id,set_id,card_number"/);
+ assert.match(page,/cv_admin_pokewallet_catalog!inner\(set_id,card_number\)/);
  assert.match(page,/async function shareApprovedArtwork\(\)/);
  assert.match(page,/const paths=baseAnchors\.get\(key\)/);
  assert.match(page,/if\(!paths\|\|paths\.size!==1\)continue/);
@@ -179,8 +181,7 @@ test("large imported sets query review decisions in safe chunks",()=>{
  assert.match(page,/i\+=35/);
  assert.match(page,/ids\.slice\(i,i\+35\)/);
  assert.match(page,/lookupByProviderIds\("cv_admin_image_reviews"/);
- assert.match(page,/lookupByProviderIds\("cv_admin_pokewallet_catalog"/);
- assert.match(page,/id="build-version">Review build 174/);
+ assert.match(page,/\.eq\("set_id",setId\)\.order\("provider_id",\{ascending:true\}\)\.range\(offset,offset\+999\)/);
  assert.doesNotMatch(page,/\.in\("provider_id",cards\.map/);
 });
 
@@ -249,43 +250,28 @@ test("approved artwork series is set-safe, resists conflicts and preserves corre
  assert.equal(ctx.get(cards,mixed,"destined-rivals").ambiguous,true);
 });
 
-test("image review selector counts approved R2 matches and staged PokéWallet uploads",()=>{
- assert.match(page,/function hasUnresolvedImages\(s\)/);
- assert.match(page,/return missing>0\|\|review>0\|\|Math\.max\(0,imported-matched-missing-review\)>0/);
- assert.match(page,/async function pokewalletStagedCounts\(\)/);
- assert.match(page,/\.not\("candidate_path","is",null\)/);
- assert.match(page,/r\.review_status==="approved"/);
- assert.match(page,/r\.review_status==="pending_review"/);
- assert.match(page,/sets=\(data\|\|\[\]\)\.filter\(s=>fullyStagedPokewalletSet\(s,stagedCounts\)&&hasUnresolvedImages\(s\)\)/);
- assert.match(page,/No fully staged sets awaiting review/);
- assert.match(page,/async function reloadReviewSets\(\)/);
- assert.match(page,/await reloadReviewSets\(\)/);
- assert.match(page,/reloadReviewSets\(\)\.catch/);
+test("the four queues partition sets and rank finishable work above larger staged sets",()=>{
+ const a=page.indexOf("function setProgress("),b=page.indexOf("function renderQueueOverview(",a);
+ assert.ok(a>=0&&b>a);
+ const ctx={};vm.runInNewContext(page.slice(a,b)+"this.plan=queuePlan;this.rank=compareReadySets;this.blockers=queueBlockerText;",ctx);
+ const sets=[
+  {set_name:"Lots ready",imported_cards:99,matched_cards:5,staged_count:50,deferred_count:2},
+  {set_name:"Small finish",imported_cards:10,matched_cards:8,staged_count:2},
+  {set_name:"Missing only",imported_cards:10,matched_cards:9,staged_count:0},
+  {set_name:"Deferred only",imported_cards:20,matched_cards:17,staged_count:0,deferred_count:3},
+  {set_name:"Complete",imported_cards:4,matched_cards:4}
+ ];
+ const plan=ctx.plan(sets);
+ assert.deepEqual({...plan.totals},{ready:52,deferred:5,unstaged:43,matched:43});
+ assert.equal(plan.finishable.set.set_name,"Small finish");
+ assert.equal(plan.blocked.set.set_name,"Missing only");
+ assert.equal(ctx.blockers(plan.blocked),"1 card needs an exact image");
+ assert.equal(sets.sort(ctx.rank)[0].set_name,"Small finish");
+ const empty=ctx.plan(sets.filter(x=>x.set_name==="Missing only"||x.set_name==="Deferred only"));
+ assert.equal(empty.finishable,undefined);
+ assert.equal(empty.firstReady,undefined);
+ assert.equal(empty.blocked.set.set_name,"Missing only");
 });
-
-test("set readiness fails unless staged image count equals total imported card records",()=>{
- const start=page.indexOf("function fullyStagedPokewalletSet(");
- const end=page.indexOf("async function pokewalletStagedCounts(",start);
- const ctx={};vm.runInNewContext(page.slice(start,end)+"this.ready=fullyStagedPokewalletSet;",ctx);
- const ready=ctx.ready;
- assert.equal(ready({set_id:"a",imported_cards:161},new Map([["a",131]])),false);
- assert.equal(ready({set_id:"a",imported_cards:161},new Map([["a",161]])),true);
- assert.equal(ready({set_id:"b",imported_cards:0},new Map([["b",0]])),false);
- assert.equal(ready({set_id:"c",imported_cards:175},new Map()),false);
-});
-test("resolved set filtering includes missing and review states and handles new pending cards",()=>{
- const vm=require("node:vm");
- const code=page.slice(page.indexOf("function hasUnresolvedImages("),page.indexOf("async function getSets()",page.indexOf("function hasUnresolvedImages(")));
- const ctx={};vm.runInNewContext(code+"this.check=hasUnresolvedImages;",ctx);
- const check=ctx.check;
- assert.equal(check({imported_cards:325,matched_cards:325,unmatched_cards:0,review_cards:0}),false);
- assert.equal(check({imported_cards:325,matched_cards:324,unmatched_cards:0,review_cards:0}),true);
- assert.equal(check({imported_cards:325,matched_cards:324,unmatched_cards:1,review_cards:0}),true);
- assert.equal(check({imported_cards:325,matched_cards:324,unmatched_cards:0,review_cards:1}),true);
- assert.equal(check({imported_cards:326,matched_cards:325,unmatched_cards:0,review_cards:0}),true);
- assert.equal(check({imported_cards:0,matched_cards:0,unmatched_cards:0,review_cards:0}),false);
-});
-
 test("stamped promos cannot inherit standard artwork through either batch operation",()=>{
  const vm=require("node:vm");
  const from=page.indexOf("function requiresDistinctImage(");
@@ -329,7 +315,7 @@ test("R2 artwork candidate discovery automatically excludes standard images for 
 
 test("external source queue remains private, unapproved, and printing-specific",()=>{
  assert.match(page,/cv_admin_external_image_candidates/);
- assert.match(page,/externalCandidates\.get\(card\.provider_id\)/);
+ assert.match(page,/lookupByProviderIds\("cv_admin_external_image_candidates",[\s\S]*?\[card\.provider_id\]\)/);
  assert.match(page,/External source candidates/);
  assert.match(page,/NOT approved artwork/);
  assert.match(page,/Search CardUploader for this exact printing/);
@@ -420,7 +406,7 @@ test("Journey Together unindexed R2 objects are probed, not silently treated as 
  assert.match(page,/mapping\.provisional\?provisionalR2Candidates\(card,mapping\)/);
  assert.match(page,/mapping\?\.provisional&&!indexedAnchor/);
  assert.match(page,/if\(mapping\?\.pathPrefix&&!mapping\.provisional&&mapping\.code\)/);
- assert.match(page,/Unverified R2 filename probes/);
+ assert.match(page,/Unverified R2 file probe; inspect loaded image/);
  assert.match(page,/if\(match\.inferred\)thumb\.onerror=/);
 });
 

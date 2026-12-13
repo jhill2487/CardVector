@@ -74,21 +74,42 @@ button.secondary{background:#2f4a63;color:#f1f7fc}button:disabled{opacity:.5;cur
  .review-card .review-advanced input{font-size:14px}
  .review-card .review-advanced .suggestions{max-width:100%}
 }
+
+.queue-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:12px}
+.queue-tile{min-width:0;min-height:48px;text-align:left;padding:9px 12px;background:#1b3047;color:#eef5fc;border:1px solid #52667b}
+.queue-tile[aria-pressed="true"]{border-color:#ffad58;box-shadow:inset 0 0 0 1px #ffad58;color:#ffcb96}
+.queue-tile strong,.queue-tile span{display:block}.queue-tile span{font-size:.8rem}
+.queue-guide{padding:10px 12px;background:#0e1d2f;border:1px solid #405b76;border-radius:9px;margin:0 0 14px}
+.queue-guide p{margin:4px 0}.queue-guide button{min-height:44px;text-align:left;margin-top:7px}
+#queue-tools{margin-top:10px}.review-form{display:flex;gap:8px;align-items:end;flex-wrap:wrap}
+@media(max-width:560px){.queue-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.queue-tile span{font-size:.83rem}.review-form .control:first-child{flex-basis:100%}.review-form button{min-height:44px}}
 </style></head>
 <body><header><a href="/"><img src="/assets/cardvector-twin-arrow.svg" alt="CardVector"></a><a href="/status/">Development Dashboard</a></header>
-<main><div class="eyebrow">CARDVECTOR · ADMINISTRATION</div><h1>Image Review</h1><p class="note" id="build-version">Review build 195 · filtered set picker</p>
+<main><div class="eyebrow">CARDVECTOR · ADMINISTRATION</div><h1>Image Review</h1><p class="note" id="build-version">Image Review · queue overview</p>
 <p class="muted">See what is ready to review and what still needs an image staged.</p>
 <section id="access" class="panel"><h2>Administrator sign-in</h2><p id="access-message" role="status">Checking administrator session…</p>
 <form id="admin-login" hidden><label for="admin-email">Email</label><input id="admin-email" type="email" required autocomplete="username" value="jhill2487@gmail.com">
 <label for="admin-password">Password</label><input id="admin-password" type="password" required autocomplete="current-password">
 <button type="submit" id="admin-submit">Sign in</button></form></section>
 <div id="private"><section class="panel">
-<div class="toolbar"><div class="control"><label for="set">English set</label><select id="set"><option value="">Loading sets…</option></select></div>
-<div class="control"><label for="filter">Review status</label><select id="filter"><option value="uploaded">Ready to review</option><option value="deferred">Review later</option><option value="unstaged">No image staged</option><option value="pending">Pending images</option><option value="missing">Missing images</option><option value="needs_review">Ambiguous images</option><option value="matched">Existing exact matches</option><option value="resolved">Reviewed decisions</option><option value="all">All imported cards</option></select></div>
-<div class="control" style="flex:0 1 140px"><label for="page-size">Cards per page</label><select id="page-size"><option value="30">30</option><option value="60" selected>60</option><option value="100">100</option></select></div>
-<button id="refresh" type="button" class="secondary">Refresh</button>
-<button id="cross-set" type="button" class="secondary" aria-pressed="false">All ready to review</button></div>
+
+<div class="queue-grid" role="group" aria-label="Image review queues"><button type="button" class="queue-tile" data-queue="uploaded" aria-pressed="true"><strong id="queue-ready">—</strong><span>Ready</span></button>
+<button type="button" class="queue-tile" data-queue="deferred" aria-pressed="false"><strong id="queue-deferred">—</strong><span>Review later</span></button>
+<button type="button" class="queue-tile" data-queue="unstaged" aria-pressed="false"><strong id="queue-unstaged">—</strong><span>Needs an image</span></button>
+<button type="button" class="queue-tile" data-queue="matched" aria-pressed="false"><strong id="queue-matched">—</strong><span>Matched</span></button></div>
+<div id="queue-guide" class="queue-guide" aria-label="Next set and image blockers">
+<p id="queue-next" aria-live="polite">Loading set progress…</p>
+<p id="queue-blocker" class="note" aria-live="polite"></p>
+<button type="button" id="queue-open-next" class="secondary" hidden></button>
+</div>
+<div class="review-form"><div class="control"><label for="set">English set</label><select id="set"><option value="">Loading sets…</option></select></div>
+<button id="cross-set" type="button" class="secondary" aria-pressed="false">All ready to review</button>
+<button id="refresh" type="button" class="secondary">Refresh</button></div>
+<details id="queue-tools" class="set-tools"><summary>Filters and page size</summary>
+<div class="toolbar"><div class="control"><label for="filter">Review status</label><select id="filter"><option value="uploaded">Ready to review</option><option value="deferred">Review later</option><option value="unstaged">Needs an image</option><option value="matched">Matched</option><option value="pending">Pending images</option><option value="missing">Missing images</option><option value="needs_review">Ambiguous images</option><option value="resolved">Reviewed decisions</option><option value="all">All imported cards</option></select></div>
+<div class="control" style="flex:0 1 140px"><label for="page-size">Cards per page</label><select id="page-size"><option value="30">30</option><option value="60" selected>60</option><option value="100">100</option></select></div></div>
 <label id="all-sets-scope" class="set-scope"><input id="all-sets" type="checkbox"> Show all imported English sets</label>
+</details>
 <div id="set-progress" aria-live="polite"></div>
 <div id="folder-setup" class="panel" hidden style="display:none!important"><label for="r2-folder">R2 set folder for first review</label><select id="r2-folder"><option value="">Select a folder…</option></select><p class="note" id="folder-help">The correct set folder must be verified before approving its first card. Selecting a folder here does not save or approve anything.</p></div>
 <details class="set-tools" hidden style="display:none!important"><summary>Retired CSV matching tools</summary><div class="actions"><button id="csv-test" type="button" class="secondary">Test R2 CSV artwork mapping</button><p id="csv-test-result" class="note" role="status" aria-live="polite" style="flex-basis:100%;border:1px solid #52667b;border-radius:9px;padding:12px;margin:4px 0 0" hidden>CSV test status will appear here.</p><button id="match-set" type="button" class="secondary">First pass: match base artwork</button><button id="match-shared" type="button" class="secondary">Share base artwork with other finishes</button></div><p id="match-progress" class="note" role="status" aria-live="polite">Ready for artwork matching.</p><details id="match-exceptions" hidden><summary id="match-exceptions-summary">Review exceptions</summary><ol id="match-exceptions-list"></ol></details><p class="note" id="match-set-note">First pass matches base artwork per unique set and card number, leaving Poké Ball, Master Ball and other pattern records pending. Share representative base artwork with ordinary and Poké Ball/Master Ball finishes while preserving distinct printing identities; visible foil patterns remain unverified. Staff and special stamped printings require their own images. Public search is unchanged.</p>
@@ -98,7 +119,7 @@ button.secondary{background:#2f4a63;color:#f1f7fc}button:disabled{opacity:.5;cur
 <div id="cards"></div>
 <div id="pager"><button id="previous" type="button" class="secondary" disabled>Previous</button><span id="page-label"></span><button id="next" type="button" class="secondary" disabled>Next</button></div>
 </section>
-<details class="panel"><summary>How approvals work</summary><p class="note">Enter or inspect a candidate path only when it points to a card image already in CardVector's Cloudflare R2 archive. Use Preview before approving. Review later moves a staged image out of the active queue without approving or rejecting it. Find it under Review status → Review later, then use Return to ready queue when you want to review it. Use What should I verify? to save a private note with a staged image. Approvals are recorded in the private review table and synchronized to the private catalog. No public search change occurs. For entire missing sets, use external sources to research artwork and licensing rather than approving cards without verifying identity and finish.</p></details>
+<details class="panel"><summary>How approvals work</summary><p class="note">Enter or inspect a candidate path only when it points to a card image already in CardVector's Cloudflare R2 archive. Use Preview before approving. Review later moves a staged image out of the active queue without approving or rejecting it. Find it in the Review later queue, then use Return to ready queue when you want to review it. Use What should I verify? to save a private note with a staged image. Approvals are recorded in the private review table and synchronized to the private catalog. No public search change occurs. For entire missing sets, use external sources to research artwork and licensing rather than approving cards without verifying identity and finish.</p></details>
 </div><p id="notice" role="status" aria-live="polite"></p>
 <dialog id="image-zoom" aria-label="Inspect card image">
  <div class="zoom-controls"><strong id="zoom-title">Inspect card image</strong>
@@ -121,6 +142,9 @@ const pubKey="sb_publishable_76aiLaAm5Z4Kv67GkuTo-g_Psx5HINH";
 const endpoint="https://iqdpfgpkagjxzedfxrvn.supabase.co";
 let db=null,sets=[],records=[],decisions=new Map(),page=0,hasMore=false,archive=[],archiveError="",claims=new Map(),temporaryFolder=null;
 const bulkSelected=new Set();
+let bulkJobTimer=null,bulkJobId=null,bulkStatusInFlight=false,bulkUserId=null;
+let bulkJobStorageFailed=false,bulkPendingItems=null;
+let setCoverageLoaded=false;
 let bulkBusy=false,refreshEpoch=0,archiveLoad=null;
 let crossSet=new URLSearchParams(location.search).get("scope")==="all-ready",previousSetFilter="uploaded";
 const normal=v=>String(v||"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
@@ -687,10 +711,10 @@ function detail(card,review){
  // rather than presenting an actionable approval button with no artwork.
  if(waitingForImport){
   actions.replaceChildren();
-  const message=element("p","note","No PokéWallet image staged yet. The importer must retrieve this exact printing before review.");
+  const message=element("p","note","No exact image staged. Check the existing R2 inventory or another verified source for this printing before reviewing it.");
   message.style.color="#bdd9c8";
   actions.append(message);
-  selectedLabel.textContent="Awaiting PokéWallet image import.";
+  selectedLabel.textContent="Awaiting an image from a verified source.";
  }
  if(alreadyApproved)selectedLabel.textContent="";
  const advanced=element("details","review-advanced");
@@ -768,8 +792,10 @@ function updateBulkControls(){
  const count=bulkSelected.size;
  const eligible=records.some(card=>eligibleStagedCard(card,decisions.get(card.provider_id)));
  $("bulk-review").hidden=!eligible;
- for(const id of ["cross-set","refresh","page-size"])$(id).disabled=bulkBusy;
+ for(const id of ["cross-set","page-size"])$(id).disabled=bulkBusy;
  for(const id of ["set","filter","all-sets"])$(id).disabled=bulkBusy||crossSet;
+ for(const button of document.querySelectorAll("[data-queue]"))button.disabled=bulkBusy;
+ $("queue-open-next").disabled=bulkBusy;
  $("previous").disabled=bulkBusy||page===0;
  $("next").disabled=bulkBusy||!hasMore;
  for(const check of $("cards").querySelectorAll(".bulk-check"))check.disabled=bulkBusy;
@@ -778,70 +804,121 @@ function updateBulkControls(){
  $("bulk-approve").disabled=bulkBusy||!count;
  $("bulk-approve").textContent="Approve selected ("+count+")";
 }
+
+function bulkStorageKey(){return "cardvector.image-review.bulk."+bulkUserId;}
+function pendingBulkRequest(){
+ try{return JSON.parse(localStorage.getItem(bulkStorageKey())||"null");}
+ catch{return null;}
+}
+function rememberBulkRequest(request){
+ try{
+  if(request)localStorage.setItem(bulkStorageKey(),JSON.stringify({request_id:request.request_id}));
+  else localStorage.removeItem(bulkStorageKey());
+ }catch{bulkJobStorageFailed=true;}
+}
+function updateBulkJobMessage(text){$("bulk-progress").textContent=text;}
+function followBulkJob(){
+ clearTimeout(bulkJobTimer);
+ bulkJobTimer=setTimeout(()=>restoreBulkJob({strict:true}),5000);
+}
+async function handleBulkJob(job,{refreshCompleted=false}={}){
+ if(!job?.request_id)return;
+ const prior=bulkJobId;
+ if(job.status==="queued"){
+  bulkJobId=job.request_id;bulkPendingItems=null;
+  rememberBulkRequest({request_id:job.request_id});
+  bulkBusy=true;updateBulkControls();
+  updateBulkJobMessage((job.approved||0)+" of "+job.total+" approved so far. You can leave this page; the batch keeps running.");
+  followBulkJob();
+  return;
+ }
+ if(job.status!=="completed")throw Error("Unknown approval status. Refresh to check the batch.");
+ bulkJobId=null;bulkPendingItems=null;
+ rememberBulkRequest(null);
+ clearTimeout(bulkJobTimer);
+ const attention=(Number(job.skipped)||0)+(Number(job.failed)||0);
+ updateBulkJobMessage((job.approved||0)+" of "+job.total+" images approved. "+
+  (attention?attention+" need attention and were not approved.":"No further action needed."));
+ bulkBusy=false;
+ updateBulkControls();
+ if(refreshCompleted||prior===job.request_id){
+  try{await reloadReviewSets();}
+  catch(error){notice("Approval finished, but the queue could not refresh: "+error.message,true);}
+ }
+}
+async function submitBulkRequest(request){
+ let {data,error}=await db.rpc("cv_submit_bulk_image_approval",{p_request_id:request.request_id,p_items:request.items});
+ // Another tab might have started a batch after this tab last refreshed.
+ if(error?.code==="23505"){
+  ({data,error}=await db.rpc("cv_bulk_image_approval_status",{p_request_id:null}));
+ }
+ if(error)throw error;
+ if(!data?.request_id)throw Error("Missing batch receipt.");
+ return data;
+}
+function stopBulkJobCheck(message){
+ bulkBusy=false;bulkJobId=null;bulkPendingItems=null;
+ rememberBulkRequest(null);clearTimeout(bulkJobTimer);updateBulkControls();
+ updateBulkJobMessage(message);
+}
+async function restoreBulkJob({strict=false}={}){
+ if(bulkStatusInFlight||!bulkUserId)return;
+ bulkStatusInFlight=true;
+ const pending=pendingBulkRequest();
+ const id=bulkJobId||pending?.request_id||null;
+ try{
+  let {data:job,error}=await db.rpc("cv_bulk_image_approval_status",{p_request_id:id});
+  if(error)throw error;
+  if(!job&&bulkPendingItems?.request_id===id){
+   job=await submitBulkRequest(bulkPendingItems);
+  }
+  if(job)await handleBulkJob(job,{refreshCompleted:Boolean(id)});
+  else if(id){
+   bulkBusy=false;bulkJobId=null;bulkPendingItems=null;rememberBulkRequest(null);updateBulkControls();
+   updateBulkJobMessage("No server receipt was found for that batch. Check the live queue before trying again.");
+  }
+ }catch(error){
+  if(error?.code==="42501"||error?.code==="22023"||error?.code==="PGRST202"){
+   if(strict||id)stopBulkJobCheck("The approval service could not accept this selection. Refresh and review the live queue.");
+  }else if(strict||id){
+   updateBulkJobMessage("Could not confirm batch progress. Use Refresh to check before submitting another batch.");
+   bulkBusy=Boolean(id);updateBulkControls();
+  }
+ }finally{bulkStatusInFlight=false;}
+}
 async function approveBulkSelected(){
- if(bulkBusy||!bulkSelected.size)return;
+ if(bulkBusy||bulkStatusInFlight||!bulkSelected.size)return;
  const eligible=readyBulkEntries();
  const selected=eligible.filter(card=>bulkSelected.has(card.provider_id));
  if(selected.length!==bulkSelected.size){
-  $("bulk-progress").textContent="Some selected images are not loaded or no longer eligible. Review those cards before retrying.";
+  updateBulkJobMessage("Some selected images are not loaded or no longer eligible. Review those cards before retrying.");
   return;
  }
  const setCount=new Set(selected.map(card=>card.set_id)).size;
  const scope=crossSet?" across "+setCount+" "+(setCount===1?"set":"sets"):" on this page";
  if(!window.confirm("Approve "+selected.length+" visually checked R2 card images"+scope+"? Confirm each image, card number, and stamp is correct before proceeding."))return;
+ const pending={request_id:crypto.randomUUID(),items:selected.map(card=>({
+  provider_id:card.provider_id,candidate_path:decisions.get(card.provider_id).candidate_path
+ }))};
+ bulkPendingItems=pending;rememberBulkRequest(pending);
+ bulkJobId=pending.request_id;
  bulkBusy=true;updateBulkControls();
- let approved=0;const failures=[];
+ updateBulkJobMessage("Submitting "+selected.length+" images. Wait for the batch to be accepted before leaving.");
  try{
-  const session=await db.auth.getUser();
-  if(session.error||!session.data.user)throw Error("Administrator session expired");
-  for(const card of selected){
-   const review=decisions.get(card.provider_id),path=review?.candidate_path;
-   if(!eligibleStagedCard(card,review)){failures.push(card.card_name+" (review changed)");continue;}
-   // Conditional update avoids overwriting decisions changed since selection.
-   const {data:updated,error}=await db.from("cv_admin_image_reviews")
-    .update({review_status:"approved",reviewed_by:session.data.user.id,reviewed_at:new Date().toISOString()})
-    .eq("provider_id",card.provider_id).eq("review_status","pending_review")
-    .eq("candidate_path",path).select("provider_id");
-   if(error||updated?.length!==1){failures.push(card.card_name+" (review save failed)");continue;}
-   const {data:confirmed,error:confirmError}=await db.from("cv_admin_pokewallet_catalog")
-    .select("image_status,image_path").eq("provider_id",card.provider_id).single();
-   if(confirmError||confirmed?.image_status!=="matched"||confirmed.image_path!==path){
-    failures.push(card.card_name+" (catalog sync needs checking)");continue;
-   }
-   approved++;bulkSelected.delete(card.provider_id);
-   rememberApprovedCard(path,card);
-   updateSetProgress(card,review,{...review,review_status:"approved"},true);
-   card.image_status="matched";card.image_path=path;
-   decisions.set(card.provider_id,{...review,review_status:"approved"});
-   const node=[...$("cards").querySelectorAll(".review-card")].find(el=>el.dataset.providerId===card.provider_id);
-   if(node){
-    if($("filter").value==="uploaded"||$("filter").value==="pending"||$("filter").value==="missing"||$("filter").value==="needs_review")removeReviewCard(node);
-    else node.replaceWith(detail(card,decisions.get(card.provider_id)));
-   }
-   $("bulk-progress").textContent="Approved "+approved+" of "+selected.length+"…";
+  const job=await submitBulkRequest(pending);
+  await handleBulkJob(job,{refreshCompleted:true});
+ }catch(error){
+  if(error?.code==="42501"||error?.code==="22023"||error?.code==="PGRST202"){
+   stopBulkJobCheck(error.code==="PGRST202"?"Background approval is not available yet. Individual review is unchanged.":"The server declined this selection. Refresh and verify the exact images before retrying.");
+   return;
   }
-  if(["uploaded","pending","missing","needs_review"].includes($("filter").value)){
-   records=records.filter(card=>card.image_status!=="matched");
-   if(!records.length)$("cards").append(element("p","muted","No more cards on this page. Select Next or Refresh to continue."));
-  }
-  if(approved&&["uploaded","pending","missing","needs_review"].includes($("filter").value)){
-   // Always reload the live pending queue after a successful bulk approval.
-   // Never depend on selected.length equaling the pre-approval page size:
-   // some cards may have been approved individually or remained unselectable.
-   // Reset offset because the pending queue shrinks as approvals are saved.
-   page=0;
-   await refresh();
-   $("bulk-progress").textContent=approved+" approved"+(failures.length?
-    "; "+failures.length+" need attention: "+failures.slice(0,3).join(", "):"")+
-    (records.length?". Next "+records.length+" images loaded for review.":
-     (crossSet?". No more ready images across English sets.":". No more pending images in this set."));
-  }else{
-   $("bulk-progress").textContent=approved+" approved"+(failures.length?
-    "; "+failures.length+" need attention: "+failures.slice(0,3).join(", "):
-    ". No additional images were approved.");
-  }
- }catch(error){$("bulk-progress").textContent="Bulk approval stopped: "+error.message;}
- finally{bulkBusy=false;updateBulkControls();}
+  // A lost response does not prove failure. Status by the same UUID recovers
+  // the job; if no receipt exists this tab can retry the same submission.
+  updateBulkJobMessage(bulkJobStorageFailed?
+    "Could not confirm the batch submission. Keep this tab open and use Refresh to check before retrying.":
+    "Could not confirm the batch submission. Use Refresh to check before retrying.");
+  followBulkJob();
+ }
 }
 function loadArchive(){
  if(!archiveLoad)archiveLoad=(async()=>{
@@ -1234,22 +1311,70 @@ function setProgress(set){
  const deferred=Math.min(remaining-ready,Math.max(0,Number(set.deferred_count)||0));
  return {total,matched,remaining,ready,deferred,unstaged:remaining-ready-deferred};
 }
+
+const queueCounts={uploaded:"ready",deferred:"deferred",unstaged:"unstaged",matched:"matched"};
+function queuePlan(setRows){
+ const totals={ready:0,deferred:0,unstaged:0,matched:0};
+ const rows=setRows.map(set=>{
+  const p=setProgress(set);
+  for(const field of Object.keys(totals))totals[field]+=p[field];
+  return {set,...p};
+ });
+ const byGap=(a,b)=>a.remaining-b.remaining||a.set.set_name.localeCompare(b.set.set_name);
+ const finishable=rows.filter(x=>x.ready>0&&x.ready===x.remaining).sort(byGap)[0];
+ const firstReady=rows.filter(x=>x.ready>0).sort(byGap)[0];
+ const blocked=rows.filter(x=>x.unstaged>0||x.deferred>0).sort(byGap)[0];
+ return {totals,finishable,firstReady,blocked};
+}
+function queueBlockerText(progress){
+ const issues=[];
+ if(progress.unstaged)issues.push(progress.unstaged+(progress.unstaged===1?" card needs":" cards need")+" an exact image");
+ if(progress.deferred)issues.push(progress.deferred+(progress.deferred===1?" is":" are")+" saved for later");
+ return issues.join(" · ");
+}
+function compareReadySets(a,b){
+ const x=setProgress(a),y=setProgress(b);
+ return Number(y.ready>0&&y.ready===y.remaining)-Number(x.ready>0&&x.ready===x.remaining)||
+  x.remaining-y.remaining||a.set_name.localeCompare(b.set_name);
+}
+function renderQueueOverview(){
+ if(!setCoverageLoaded)return;
+ const plan=queuePlan(sets),filter=$("filter").value,active=crossSet?"uploaded":filter;
+ const {totals,finishable,firstReady,blocked}=plan;
+ for(const [id,key] of [["queue-ready","ready"],["queue-deferred","deferred"],["queue-unstaged","unstaged"],["queue-matched","matched"]])$(id).textContent=String(totals[key]);
+ for(const button of document.querySelectorAll("[data-queue]"))button.setAttribute("aria-pressed",String(button.dataset.queue===active));
+ const next=$("queue-next"),blocker=$("queue-blocker"),action=$("queue-open-next");
+ const selected=!crossSet&&sets.find(s=>String(s.set_id)===$("set").value);
+ const current=selected?{set:selected,...setProgress(selected)}:null;
+ const issue=current&&queueBlockerText(current)?current:blocked;
+ next.textContent=finishable?finishable.set.set_name+" can be finished now: "+finishable.ready+" ready.":
+  firstReady?"No set can be finished yet. "+firstReady.set.set_name+" has "+firstReady.ready+" ready.":
+  "Nothing is ready for review.";
+ blocker.textContent=issue?issue.set.set_name+": "+queueBlockerText(issue)+".":totals.matched?"No image blockers in the imported English sets.":"";
+ const target=finishable||firstReady||blocked;
+ action.hidden=!target;
+ if(target){
+  action.dataset.setId=String(target.set.set_id);
+  action.dataset.queueTarget=target.ready?"uploaded":target.unstaged?"unstaged":"deferred";
+  action.textContent=(target.ready?"Open ":"See blockers for ")+target.set.set_name;
+ }
+}
 function renderSetProgress(){
  const target=$("set-progress"),set=sets.find(s=>String(s.set_id)===$("set").value);
  target.replaceChildren();
- if(crossSet)return;
- if(!set)return;
+ renderQueueOverview();
+ if(crossSet||!set)return;
  const {matched,total,remaining,ready,deferred,unstaged}=setProgress(set);
  target.append(element("p","summary",remaining===0?"All "+total+" imported cards have matched images.":remaining+" of "+total+" imported cards still need a matched image."));
  const tiles=element("div","progress-grid");
- for(const [count,label] of [[matched,"Matched"],[ready,"Ready to review"],...(deferred?[[deferred,"Review later"]]:[]),[unstaged,"No image staged"]]){
+ for(const [count,label] of [[ready,"Ready"],[deferred,"Review later"],[unstaged,"Needs an image"],[matched,"Matched"]]){
   const tile=element("div");tile.append(element("strong",null,String(count)),element("span",null,label));tiles.append(tile);
  }
  target.append(tiles);
 }
 function setOptionLabel(set){
- const {ready,deferred,remaining}=setProgress(set);
- return set.set_name+" ("+ready+" ready · "+(deferred?deferred+" later · ":"")+remaining+" left)";
+ const {ready,deferred,unstaged,matched}=setProgress(set);
+ return set.set_name+" ("+ready+" ready · "+deferred+" later · "+unstaged+" need image · "+matched+" matched)";
 }
 function updateSetProgress(card,before,after,willBeMatched){
  const set=sets.find(s=>String(s.set_id)===String(card.set_id));
@@ -1282,14 +1407,14 @@ async function stagedReviewSetCounts(){
 }
 function renderSetOptions(previous=$("set").value,keepCurrent=true){
  const select=$("set"),showAll=$("all-sets").checked;
- const filter=$("filter").value,scoped=filter==="uploaded"||filter==="deferred";
+ const filter=$("filter").value,scopeCount=queueCounts[filter];
+ const scoped=Boolean(scopeCount);
  $("all-sets-scope").hidden=scoped;
  const visible=sets.filter(s=>{
-  const {ready,deferred}=setProgress(s);
-  if(filter==="uploaded")return ready>0;
-  if(filter==="deferred")return deferred>0;
-  return showAll||ready>0||deferred>0||(keepCurrent&&String(s.set_id)===previous);
- });
+  const p=setProgress(s);
+  if(scopeCount)return p[scopeCount]>0;
+  return showAll||p.ready>0||p.deferred>0||(keepCurrent&&String(s.set_id)===previous);
+ }).sort((a,b)=>filter==="uploaded"?compareReadySets(a,b):a.set_name.localeCompare(b.set_name));
  select.replaceChildren();
  for(const s of visible){
   const option=document.createElement("option");
@@ -1299,7 +1424,8 @@ function renderSetOptions(previous=$("set").value,keepCurrent=true){
   const option=document.createElement("option");
   option.value="";
   option.textContent=filter==="deferred"?"No sets with deferred images":
-   filter==="uploaded"?"No sets with ready images":showAll?"No imported English sets":"No sets for this view";
+   filter==="uploaded"?"No sets with ready images":filter==="unstaged"?"No sets need an image":
+   filter==="matched"?"No sets with matched images":showAll?"No imported English sets":"No sets for this view";
   select.append(option);
  }else if(visible.some(s=>String(s.set_id)===previous))select.value=previous;
  renderSetProgress();
@@ -1313,7 +1439,8 @@ async function getSets(){
  ]);
  if(error)throw error;
  sets=(data||[]).map(s=>({...s,staged_count:stagedCounts.readyBySet.get(String(s.set_id))||0,deferred_count:stagedCounts.deferredBySet.get(String(s.set_id))||0}))
-  .sort((a,b)=>setProgress(b).ready-setProgress(a).ready||a.set_name.localeCompare(b.set_name));
+  .sort((a,b)=>a.set_name.localeCompare(b.set_name));
+ setCoverageLoaded=true;
  renderSetOptions();
 }
 async function reloadReviewSets(){
@@ -1368,6 +1495,12 @@ async function loadCrossSetCards(tick){
  }
  throw Error("The cross-set review queue is too large. Use review by set.");
 }
+function switchQueue(queue,setId=$("set").value){
+ if(bulkBusy)return;
+ crossSet=false;previousSetFilter=queue;$("filter").value=queue;
+ page=0;renderSetOptions(setId);configureFolder($("set").value);
+ showReviewScope();refresh();
+}
 function showReviewScope(){
  $("cross-set").setAttribute("aria-pressed",String(crossSet));
  if(crossSet)$("filter").value="uploaded";
@@ -1376,7 +1509,7 @@ function showReviewScope(){
 async function refresh(){
  const tick=++refreshEpoch;
  const filter=$("filter").value;
- if(!crossSet&&["uploaded","deferred"].includes(filter)){
+ if(!crossSet&&queueCounts[filter]){
   const previous=$("set").value;
   renderSetOptions(previous);
   if($("set").value!==previous){page=0;configureFolder($("set").value);}
@@ -1386,7 +1519,8 @@ async function refresh(){
  renderSetProgress();
  if(!setId&&!crossSet){
   $("set-note").textContent="";
-  $("counts").textContent=filter==="deferred"?"No deferred images.":"No images ready to review. Switch Review status to Review later to see deferred cards.";
+  $("counts").textContent=filter==="deferred"?"No deferred images.":filter==="unstaged"?"No imported cards need an image.":
+   filter==="matched"?"No matched images.":filter==="uploaded"?"No ready images. Needs an image shows missing artwork; Review later shows deferred decisions.":"No English sets in this view.";
   render();return;
  }
  $("cards").replaceChildren();
@@ -1427,7 +1561,7 @@ async function refresh(){
   sorted=allCards.filter(c=>{
    if(c.image_status==="matched")return false;
    const review=reviewForCard(c);
-   const deferred=review?.review_status==="deferred";
+   const deferred=review?.review_status==="deferred"&&Boolean(review.candidate_path);
    if(filter==="deferred")return deferred;
    if(filter==="uploaded")return stagedReview(review);
    return !deferred&&!stagedReview(review);
@@ -1455,8 +1589,9 @@ async function authorized(){
   $("access-message").textContent="Sign in with the verified CardVector administrator account.";
   $("admin-login").hidden=false;return;
  }
+ bulkUserId=user.id;
  $("access").hidden=true;$("private").style.display="block";
- try{await Promise.all([getSets(),loadClaims()]);configureFolder($("set").value);if(!verifiedFolderFor($("set").value))$("filter").value="uploaded";showReviewScope();await refresh();}catch(e){notice("Unable to load image review: "+e.message,true);}
+ try{await Promise.all([getSets(),loadClaims()]);configureFolder($("set").value);showReviewScope();await refresh();await restoreBulkJob();}catch(e){notice("Unable to load image review: "+e.message,true);}
 }
 async function init(){
  if(!window.supabase?.createClient){$("access-message").textContent="Authentication service unavailable.";return;}
@@ -1467,6 +1602,11 @@ async function init(){
   button.disabled=false;
   if(error){$("access-message").textContent="Sign-in failed: "+error.message;return;}
   $("admin-password").value="";await authorized();
+ });
+ for(const button of document.querySelectorAll("[data-queue]"))button.addEventListener("click",()=>switchQueue(button.dataset.queue));
+ $("queue-open-next").addEventListener("click",()=>{
+  const {queueTarget,setId}=$("queue-open-next").dataset;
+  if(queueTarget&&setId)switchQueue(queueTarget,setId);
  });
  $("cross-set").addEventListener("click",()=>{
   if(bulkBusy)return;
@@ -1488,7 +1628,10 @@ async function init(){
   page=0;refresh();
  });
  $("page-size").addEventListener("change",()=>{PAGE=Number($("page-size").value)||60;page=0;refresh()});
- $("refresh").addEventListener("click",()=>reloadReviewSets().catch(error=>notice("Unable to refresh set list: "+error.message,true)));
+ $("refresh").addEventListener("click",()=>{
+  if(bulkBusy){restoreBulkJob({strict:true});return;}
+  reloadReviewSets().then(()=>restoreBulkJob()).catch(error=>notice("Unable to refresh set list: "+error.message,true));
+ });
  $("bulk-select").addEventListener("click",()=>{for(const card of readyBulkEntries())bulkSelected.add(card.provider_id);for(const input of $("cards").querySelectorAll(".bulk-check"))input.checked=bulkSelected.has(input.closest(".review-card")?.dataset.providerId);updateBulkControls();});
  $("bulk-clear").addEventListener("click",()=>{bulkSelected.clear();for(const input of $("cards").querySelectorAll(".bulk-check"))input.checked=false;updateBulkControls();});
  $("bulk-approve").addEventListener("click",approveBulkSelected);
