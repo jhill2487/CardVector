@@ -17,11 +17,11 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
-from import_pokewallet_catalog import order_sets_newest_first, normalize_card
+from import_pokewallet_catalog import order_sets_newest_first, normalize_card, is_code_card_row
 from pokewallet_set_language import set_language
 import pokewallet_api_budget as quota
 from pokewallet_market_metadata import market_rows
-from pokewallet_metadata_reconciliation import catalog_counts, build_queue, prioritized_repair_key
+from pokewallet_metadata_reconciliation import catalog_counts, build_queue, prioritized_repair_key, physical_card_count
 
 SUPABASE_URL="https://iqdpfgpkagjxzedfxrvn.supabase.co/rest/v1/"
 PW_URL="https://api.pokewallet.io"
@@ -84,6 +84,13 @@ class Store:
             return api_json(SUPABASE_URL+"cv_admin_pokewallet_catalog?"+query,
                             headers=self.headers)
         return catalog_counts(page)
+    def excluded_code_counts(self):
+        query="cv_admin_set_languages?select=set_id,ignored_code_card_count&ignored_code_card_count=gt.0&limit=1000"
+        rows=api_json(SUPABASE_URL+query,headers=self.headers)
+        if not isinstance(rows,list) or len(rows)>=1000:
+            raise RuntimeError("Could not read the complete set of excluded code-card counts")
+        return {str(row["set_id"]):int(row["ignored_code_card_count"]) for row in rows}
+
     def publish(self,state):
         row={"job_key":JOB,
              "status":"import_complete" if state.get("finished") else "importing",
@@ -252,6 +259,8 @@ def step(state,fetch,write,cap=DAILY_CAP,max_requests=REQUEST_CAP,day=None,daily
                     advance_set()
                 deferred[key]={"set_index":index,"next_page":page,"next_offset":offset,
                                "last_404_day":day}
+                if (cursor.get("code_scan") or {}).get("set_id")==key:
+                    deferred[key]["code_scan"]=cursor["code_scan"]
             print(json.dumps({"status":"set_deferred","set_id":key,
                               "page":page,"offset":offset,"http_status":404}))
             write(state,[])
@@ -272,10 +281,17 @@ def step(state,fetch,write,cap=DAILY_CAP,max_requests=REQUEST_CAP,day=None,daily
             raise RuntimeError("Unexpected empty PokéWallet page")
         offset=int(cursor.get("next_offset",0))
         if offset>len(items):raise RuntimeError("Resume offset exceeds page length")
+        if cursor["next_page"]==1 and offset==0:
+            cursor["code_scan"]={"set_id":key,"count":0}
+        code_scan=cursor.get("code_scan") or {}
+        if code_scan.get("set_id")!=key:
+            code_scan=None  # Older mid-set checkpoints are not a whole-set count.
         rows=[]
         while offset<len(items) and today<allowance:
             item=items[offset]
             offset+=1
+            if code_scan is not None and is_code_card_row(item):
+                code_scan["count"]+=1
             card=normalize_card(item,current)
             if card and card["id"]:
                 rows.append(card)
@@ -286,6 +302,9 @@ def step(state,fetch,write,cap=DAILY_CAP,max_requests=REQUEST_CAP,day=None,daily
             cursor["next_page"]+=1
             cursor["next_offset"]=0
         else:
+            if code_scan is not None:
+                state.setdefault("code_card_counts",{})[key]=code_scan["count"]
+                cursor.pop("code_scan",None)
             advance_set()
         catalog_rows=[]
         for card in rows:
@@ -339,12 +358,13 @@ def main():
     # Retry scheduling must use the same New York calendar day as step().
     # UTC midnight otherwise creates tomorrow's repair queue during US evening.
     scan_day=datetime.now(ZoneInfo('America/New_York')).date().isoformat()
-    repair_rules_changed=state.get("reconcile_rule_version")!=2
+    state["code_card_counts"]={**store.excluded_code_counts(),**state.get("code_card_counts",{})}
+    repair_rules_changed=state.get("reconcile_rule_version")!=3
     if (state.get("next_set",0)>=len(state.get("sets") or []) and state.get("sets")
             and (state.get("reconcile_scan_day")!=scan_day or repair_rules_changed)):
         result=build_queue(state,store.catalog_counts(),scan_day,
                            reset_retries=repair_rules_changed)
-        state["reconcile_rule_version"]=2
+        state["reconcile_rule_version"]=3
         store.save(state)
         store.publish(state)
         print(json.dumps({"status":"metadata_reconciliation","result":result}))
@@ -384,7 +404,8 @@ def main():
     store.upsert("cv_admin_set_languages",[
         {"set_id":row["set_id"],"set_name":row["name"],
          "language":provider_language(row),
-         "expected_card_count":row.get("card_count")}
+         "expected_card_count":physical_card_count(row,state.get("code_card_counts",{})),
+         "ignored_code_card_count":state.get("code_card_counts",{}).get(row["set_id"],0)}
         for row in state.get("sets",[])
     ])
     summary["language_scope"]="English and Japanese sets; unknown languages deferred; energy-only sets excluded"
