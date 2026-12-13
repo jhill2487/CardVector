@@ -4,64 +4,93 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const page=fs.readFileSync(require('node:path').join(__dirname,'../image-review/index.html'),'utf8');
 const script=page.match(/<script>\s*([\s\S]*?)<\/script>/)?.[1];
-test('Image Review JS parses and successful bulk approvals load next pending batch',()=>{
+test('Image Review JS parses and completed server batches repopulate the live queue',async()=>{
  assert.ok(script);
  assert.doesNotThrow(()=>new vm.Script(script));
- const start=script.indexOf('async function approveBulkSelected()');
+ const start=script.indexOf('function bulkStorageKey()');
  const end=script.indexOf('function loadArchive()',start);
  const code=script.slice(start,end);
  assert.ok(start>=0&&end>start);
- assert.match(code,/if\(approved&&\["uploaded","pending","missing","needs_review"\]\.includes\(\$\("filter"\)\.value\)\)/);
- assert.match(code,/page=0;\s*await refresh\(\);/);
- assert.match(code,/Next "\+records\.length\+" images loaded for review/);
- assert.match(code,/No more pending images in this set/);
-});
-test('Bulk workflow guards saves and confirms catalog sync',()=>{
- const start=script.indexOf('async function approveBulkSelected()');
- const end=script.indexOf('function loadArchive()',start);
- const code=script.slice(start,end);
- assert.match(code,/if\(selected\.length!==bulkSelected\.size\)/);
- assert.match(code,/eq\("review_status","pending_review"\)/);
- assert.match(code,/eq\("candidate_path",path\)/);
- assert.match(code,/confirmed\?\.image_status!=="matched"/);
- assert.match(code,/failures\.push\(card\.card_name/);
+ const receipts=new Map();
+ const card={provider_id:'exact-print',set_id:'set-a'};
+ const path='set/0001.jpg';
+ const storage=new Map();
+ let saved=0;
+ const payloads=[];
+ const db={rpc:async(name,input)=>{
+  payloads.push({name,input});
+  if(name==='cv_submit_bulk_image_approval'){
+   assert.equal(input.p_items.length,1);
+   assert.equal(input.p_items[0].provider_id,card.provider_id);
+   assert.equal(input.p_items[0].candidate_path,path);
+   if(!receipts.has(input.p_request_id))receipts.set(input.p_request_id,{request_id:input.p_request_id,status:'queued',total:1});
+   return {data:receipts.get(input.p_request_id)};
+  }
+  assert.equal(name,'cv_bulk_image_approval_status');
+  return {data:receipts.get(input.p_request_id)??null};
+ }};
+ const makeBrowser=()=>{
+  const output={textContent:''},browser={db,bulkJobId:null,bulkJobTimer:null,bulkStatusInFlight:false,bulkUserId:'admin',bulkBusy:false,bulkJobStorageFailed:false,bulkPendingItems:null,
+   bulkSelected:new Set([card.provider_id]),crossSet:false,decisions:new Map([[card.provider_id,{candidate_path:path}]]),
+   readyBulkEntries:()=>[card],window:{confirm:()=>true},crypto:{randomUUID:()=>'request-a'},updateBulkControls(){},
+   reloadReviewSets(){saved++;},setTimeout(){return 1;},clearTimeout(){},$:()=>output,
+   localStorage:{setItem:(k,v)=>storage.set(k,v),getItem:k=>storage.get(k),removeItem:k=>storage.delete(k)}};
+  vm.runInNewContext(code+"this.submit=approveBulkSelected;this.restore=restoreBulkJob",browser);
+  return {browser,output};
+ };
+ const first=makeBrowser();
+ await first.browser.submit();
+ assert.match(first.output.textContent,/You can leave this page/);
+ assert.deepEqual(JSON.parse(storage.get('cardvector.image-review.bulk.admin')),{request_id:'request-a'});
+ assert.equal(payloads.length,1);
+ // A completed server job can be recovered by an entirely new browser tab.
+ receipts.set('request-a',{request_id:'request-a',status:'completed',total:1,approved:1,skipped:0,failed:0});
+ const second=makeBrowser();
+ await second.browser.restore();
+ assert.match(second.output.textContent,/1 of 1 images approved/);
+ assert.equal(payloads.length,2);
+ assert.equal(payloads[1].input.p_request_id,'request-a');
+ assert.equal(saved,1);
+ assert.equal(storage.size,0);
 });
 
-test('set menu distinguishes matched, ready and unstaged, and updates after approval',()=>{
+test('queue overview shows finishable work and blockers before a set is opened',()=>{
  const start=script.indexOf('function stagedReview(');
  const end=script.indexOf('async function reloadReviewSets()',start);
+ const actionsStart=script.indexOf('function switchQueue('),actionsEnd=script.indexOf('async function refresh()',actionsStart);
+ const nodes={};
  const node=()=>({
-  children:[], value:"", textContent:"", checked:false,
+  children:[], value:"", textContent:"", checked:false,dataset:{},
+  setAttribute(k,v){this[k]=v;},
   get options(){return this.children;},
   append(...items){for(const item of items){if(!this.children.length&&!this.value)this.value=item.value;this.children.push(item);}},
   replaceChildren(){this.children=[];this.value="";}
  });
- const nodes={set:node(),filter:{value:"uploaded"},"set-progress":node(),"all-sets":node(),"all-sets-scope":node()};
- const vivid={set_id:"2701",set_name:"Vivid Voltage",imported_cards:203,matched_cards:159,staged_count:1};
- const evolving={set_id:"2848",set_name:"Evolving Skies",imported_cards:237,matched_cards:162,staged_count:0};
- const ctx={crossSet:false,sets:[vivid,evolving],$:id=>nodes[id],document:{createElement:node},element:(tag,cls,txt)=>Object.assign(node(),{textContent:txt})};
- vm.runInNewContext(script.slice(start,end)+"this.draw=renderSetOptions;this.update=updateSetProgress",ctx);
- const counts=()=>nodes["set-progress"].children[1].children.map(tile=>tile.children.map(x=>x.textContent));
+ const $=id=>nodes[id]??(nodes[id]=node());
+ const vivid={set_id:"2701",set_name:"Vivid Voltage",imported_cards:203,matched_cards:159,staged_count:1,deferred_count:2};
+ const evolving={set_id:"2848",set_name:"Evolving Skies",imported_cards:237,matched_cards:235,staged_count:2};
+ const missing={set_id:"2888",set_name:"Missing only",imported_cards:10,matched_cards:9,staged_count:0};
+ $("filter").value="uploaded";
+ const ctx={crossSet:false,sets:[vivid,evolving,missing],setCoverageLoaded:true,bulkBusy:false,page:0,previousSetFilter:"uploaded",
+  $,document:{createElement:node,querySelectorAll:()=>[]},element:(tag,cls,txt)=>Object.assign(node(),{textContent:txt}),
+  configureFolder(){},updateBulkControls(){},refresh(){}};
+ vm.runInNewContext(script.slice(start,end)+script.slice(actionsStart,actionsEnd)+"this.draw=renderSetOptions;this.change=switchQueue;",ctx);
  ctx.draw();
- assert.deepEqual(nodes.set.options.map(x=>x.textContent),["Vivid Voltage (1 ready · 44 left)"]);
- assert.deepEqual(counts(),[["159","Matched"],["1","Ready to review"],["43","No image staged"]]);
- const pending={review_status:"pending_review",candidate_path:"example.jpg"};
- ctx.update({set_id:"2701",image_status:"needs_review"},pending,{...pending,review_status:"approved"},true);
- assert.equal(nodes.set.options[0].textContent,"Vivid Voltage (0 ready · 43 left)");
- assert.deepEqual(counts(),[["160","Matched"],["0","Ready to review"],["43","No image staged"]]);
- nodes["all-sets"].checked=true;
- vivid.deferred_count=1;
- ctx.draw("2701");
- assert.deepEqual(nodes.set.options.map(x=>x.textContent),["No sets with ready images"]);
- assert.equal(nodes["all-sets-scope"].hidden,true);
- nodes.filter.value="deferred";
- ctx.draw("2848");
- assert.deepEqual(nodes.set.options.map(x=>x.textContent),["Vivid Voltage (0 ready · 1 later · 43 left)"]);
- nodes.filter.value="all";
- ctx.draw("2848");
- assert.equal(nodes["all-sets-scope"].hidden,false);
- assert.equal(nodes.set.value,"2848");
- assert.deepEqual(counts(),[["162","Matched"],["0","Ready to review"],["75","No image staged"]]);
+ assert.deepEqual($("set").options.map(o=>o.value),["2848","2701"]);
+ assert.match($("queue-next").textContent,/Evolving Skies can be finished now: 2 ready/);
+ assert.match($("queue-blocker").textContent,/Missing only: 1 card needs an exact image/);
+ assert.equal($("queue-ready").textContent,"3");
+ assert.equal($("queue-deferred").textContent,"2");
+ const {setId,queueTarget}=$("queue-open-next").dataset;
+ ctx.change(queueTarget,setId); // direct CTA is the first and only tap
+ assert.equal($("set").value,"2848");
+ ctx.change("unstaged","2888"); // queue tile, then choose this set
+ assert.equal($("set").value,"2888");
+ assert.match($("queue-blocker").textContent,/Missing only: 1 card needs an exact image/);
+ assert.equal($("set-progress").children[1].children[2].children[0].textContent,"1");
+ ctx.change("deferred","2701");
+ assert.deepEqual($("set").options.map(o=>o.value),["2701"]);
+ assert.equal($("all-sets-scope").hidden,true);
 });
 
 test('one catalog query loads each numbered page with exact review identities',async()=>{
@@ -73,7 +102,7 @@ test('one catalog query loads each numbered page with exact review identities',a
  let calls=0;
  const q={select(v){assert.match(v,/cv_admin_image_reviews\(review_status,candidate_path,notes,verification_note\)/);return this;},
   eq(){return this;},order(){return this;},range(){return Promise.resolve({data:rows,error:null});}};
- const ctx={crossSet:false,refreshEpoch:0,records:[],hasMore:false,decisions:new Map(),bulkSelected:new Set(),page:0,PAGE:60,
+ const ctx={queueCounts:{uploaded:"ready",unstaged:"unstaged"},crossSet:false,refreshEpoch:0,records:[],hasMore:false,decisions:new Map(),bulkSelected:new Set(),page:0,PAGE:60,
   $:id=>nodes[id],numericCardOrder:(a,b)=>parseInt(a.card_number)-parseInt(b.card_number),
   stagedReview:r=>r?.review_status==='pending_review'&&!!r.candidate_path,
   renderSetProgress(){},renderSetOptions(){},updateBulkControls(){},render(){},
