@@ -23,7 +23,7 @@ test("public search uses approved provider printing IDs before historical fallba
  assert.match(source,/isApprovedCard\(card\)/);
 });
 test("verified PokéWallet cards remain selectable and can become wanted requests",()=>{
- assert.match(source,/source:"pokewallet",card_id:card\._cvProviderId/);
+ assert.match(source,/source:card\._cvSource\|\|"pokewallet",card_id:card\._cvProviderId/);
  assert.match(source,/source: selectedCard\.source\|\|"tcgdex"/);
  assert.match(source,/approvedFinishKeys\(card\)/);
  assert.match(source,/populateFinishOptions\(finishKeys\)/);
@@ -34,7 +34,7 @@ test("unverified artwork is excluded from the public card source",()=>{
  assert.doesNotMatch(source,/from\("cv_admin_pokewallet_catalog"\)/);
  assert.doesNotMatch(source,/POKEWALLET_API_KEY/);
  assert.doesNotMatch(page,/id="wanted-build"|Search build:/);
- assert.match(page,/search-savefix-20261110\.js\?v=20261213-viewport-results/);
+ assert.match(page,/search-savefix-20261110\.js\?v=20261213-verified-printings/);
 });
 
 test("compact search presents pricing without presenting import diagnostics",()=>{
@@ -204,7 +204,7 @@ test("set-filtered bulk wanted requests preserve every card's exact identity and
  assert.match(source,/function batchSelectCard\(card,checked\)/);
  assert.match(source,/function submitBatch\(\)/);
  assert.match(source,/finishKeys\.includes\(finish\)/);
- assert.match(source,/source:isApprovedCard\(card\)\?"pokewallet":"tcgdex"/);
+ assert.match(source,/source:isApprovedCard\(card\)\?card\._cvSource\|\|"pokewallet":"tcgdex"/);
  assert.match(source,/card_id:isApprovedCard\(card\)\?card\._cvProviderId:card\.id/);
  assert.match(source,/accepted_finishes:\[finish\]/);
  assert.match(source,/insert\(requests\.map\(request=>\(\{\.\.\.request,user_id:user\.id\}\)\)\)/);
@@ -280,4 +280,27 @@ test("tile hydration batches only visible missing artwork lookups",async()=>{
 
 test("deduplication still waits for an exact set name when the set registry is incomplete",()=>{
  assert.match(source,/missingSetName\?dates\.then\(identity\):identity\(\),dates/);
+});
+
+test("a verified Japanese printing uses its exact stable wanted ID and never renders a private scan",async()=>{
+ const data=[
+  {provider_id:"cc:japanese/aura-seeker/57/plain",set_id:"cc:japanese/aura-seeker",set_name:"Aura Seeker",
+    card_name:"Mega Lucario Z ex",card_number:"057/078",variants:["holo"],image_path:"private-scan.avif"},
+  {provider_id:"cc:japanese/aura-seeker/114/plain",set_id:"cc:japanese/aura-seeker",set_name:"Aura Seeker",
+    card_name:"Mega Lucario Z ex",card_number:"114/078",variants:["non_holo"]},
+  {provider_id:"cc:japanese/other/114/plain",set_id:"cc:japanese/aura-seeker",set_name:"Wrong set"}
+ ];
+ const opts=[];
+ const ctx={PW_SET_PREFIX:"pw:",approvedSetNames:new Map(),setNames:new Map(),setFilter:{add:o=>opts.push(o)},Option:class {constructor(text,id){Object.assign(this,{text,id});}},validatedTcgplayerUrl:()=>null,
+   supabaseClient:{rpc:async(name,args)=>name.endsWith("_sets")?{data:[data[0]]}:{data:data.filter(row=>row.set_id===args.p_set_id)}}};
+ const start=source.indexOf("  function approvedFinishKeys(");
+ const end=source.indexOf("  const catalogSetsReady=",start);
+ vm.runInNewContext(source.slice(start,end)+";this.load=loadApprovedSets;this.cards=approvedCards;this.finishes=approvedFinishKeys",ctx);
+ await ctx.load();
+ assert.equal(opts[0].text,"Aura Seeker (Japanese)");
+ const results=await ctx.cards("","name",opts[0].id);
+ assert.deepEqual(Array.from(results,c=>c._cvProviderId),data.slice(0,2).map(row=>row.provider_id));
+ assert.ok(results.every(c=>c._cvSource==="cardcorpus"&&!c.image&&!c._cvArtworkApproved));
+ assert.deepEqual(Array.from(ctx.finishes(results[0])),["holo"]);
+ assert.deepEqual(Array.from(ctx.finishes(results[1])),["normal"]);
 });
