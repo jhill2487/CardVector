@@ -1,4 +1,4 @@
-/* Public CardVector-approved printings plus TCGdex historical fallback. */
+/* Public CardVector printings plus TCGdex historical fallback. */
 (() => {
   "use strict";
   const API = "https://api.tcgdex.net/v2/en/cards";
@@ -184,7 +184,7 @@
       if(!label)continue;
       approvedSetNames.set(id,label);
       setNames.set(id,label);
-      setFilter.add(new Option(label,id));
+      setFilter.add(new Option(id.startsWith(PW_SET_PREFIX+"cc:japanese/")?label+" (Japanese)":label,id));
     }
   }
   async function approvedCards(query,field,chosenSet){
@@ -205,11 +205,14 @@
     });
     if(error)throw error;
     return (data||[]).flatMap(row=>{
-      const image=approvedImageUrl(row.image_path);
-      if(!/^pk_[a-f0-9]{40,128}$/i.test(String(row.provider_id||"")))return [];
+      const providerId=String(row.provider_id||"");
+      const cc=/^cc:japanese\/[a-z0-9]+(?:-[a-z0-9]+)*\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_-]+$/.test(providerId)
+        && providerId.length<=100 && providerId.startsWith(String(row.set_id)+"/");
+      if(!cc&&!/^pk_[a-f0-9]{40,128}$/i.test(providerId))return [];
+      const image=cc?null:approvedImageUrl(row.image_path);
       return [{
         id:PW_SET_PREFIX+row.provider_id,
-        _cvProviderId:row.provider_id,_cvApproved:true,_cvArtworkApproved:!!image,
+        _cvProviderId:providerId,_cvSource:cc?"cardcorpus":"pokewallet",_cvApproved:true,_cvArtworkApproved:!!image,
         name:row.card_name,localId:row.card_number,
         set:{name:row.set_name,id:PW_SET_PREFIX+row.set_id},
         image,variants:row.variants||[],rarity:row.rarity||null,
@@ -309,6 +312,7 @@
   }
   function picture(card, eager = false) {
     if(isApprovedCard(card)){
+      if(card._cvSource==="cardcorpus")return noArtwork();
       if(card._cvArtworkApproved&&card.image){
         const image=document.createElement("img");
         image.alt=card.name+" card artwork";
@@ -673,7 +677,7 @@
         message.textContent="Enter a valid maximum price and quantity for every card.";return;
       }
       requests.push({
-        source:isApprovedCard(card)?"pokewallet":"tcgdex",
+        source:isApprovedCard(card)?card._cvSource||"pokewallet":"tcgdex",
         card_id:isApprovedCard(card)?card._cvProviderId:card.id,
         card_name:card.name,set_name:card.set?.name||setNames.get(setIdFor(card))||"Pokémon TCG",
         card_number:card.localId,image_url:card.image||null,
@@ -1040,7 +1044,7 @@
         if(id!==requestId)return;
         if(approved===null)throw Error("Approved catalog temporarily unavailable");
         const setId=chosenSet.slice(PW_SET_PREFIX.length);
-        const historical=approved.some(c=>!c._cvArtworkApproved)
+        const historical=approved.some(c=>c._cvSource!=="cardcorpus"&&!c._cvArtworkApproved)
           ?await externalArtForSet(setId,searchController.signal):[];
         if(id!==requestId)return;
         const resolved=await resolveDuplicateSearchCards(approved,historical,searchController.signal,{historicalOnly:true});
@@ -1178,7 +1182,7 @@
       const box=document.createElement("div");box.className="selected-detail";
       const details=document.createElement("div"),heading=document.createElement("h3");
       heading.textContent=card.name;
-      const set=document.createElement("p");set.textContent="Set: "+card.set.name;
+      const set=document.createElement("p");set.textContent="Set: "+card.set.name+(card._cvSource==="cardcorpus"?" (Japanese)":"");
       const number=document.createElement("p");number.textContent="Card #: "+card.localId;
       // Keep provider identities internal; names, card numbers and finishes are sufficient on-screen.
       const note=document.createElement("p");
@@ -1190,7 +1194,7 @@
       appendTcgplayerMarket(details,card);
       if(!finishKeys.length)details.append(note);
       box.append(picture(card,true),details);body.replaceChildren(box);
-      selectedCard={source:"pokewallet",card_id:card._cvProviderId,
+      selectedCard={source:card._cvSource||"pokewallet",card_id:card._cvProviderId,
         card_name:card.name,set_name:card.set.name,card_number:card.localId,
         image_url:card.image,allowedFinishes:finishKeys,priceCard:card};
       showInlinePricing(card);
