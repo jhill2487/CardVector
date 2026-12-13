@@ -76,10 +76,11 @@
     });
   }
   function visiblePriceRows(card){
-    return card?._cvDetails
+    return !isApprovedCard(card)&&card?._cvDetails
       ?tcgdexPriceRows(card._cvDetails)
       :cardMarketRows(card).map(p=>({key:String(p.sub_type_name).toLowerCase().trim(),
-           label:p.sub_type_name,market:Number(p.market_price)}));
+           label:p.sub_type_name,market:Number(p.market_price)}))
+        .concat(cardMarketRows(card).length?[]:tcgdexPriceRows(card?._cvExactReference));
   }
   function marketLine(card) {
     const prices=visiblePriceRows(card);
@@ -125,7 +126,8 @@
   function appendTcgplayerMarket(parent,card){
     const priceRows=cardMarketRows(card);
     const url=validatedTcgplayerUrl(card?.tcgplayerUrl);
-    if(!priceRows.length&&!url)return;
+    const exactReference=!priceRows.length?card?._cvExactReference:null;
+    if(!priceRows.length&&!url&&!exactReference)return;
     const section=document.createElement("div");
     section.className="tcgplayer-reference";
     if(priceRows.length){
@@ -150,6 +152,7 @@
       section.append(a);
     }
     parent.append(section);
+    if(exactReference&&tcgdexPriceRows(exactReference).length)addMarketReference(parent,exactReference);
   }
   function approvedFinishKeys(card){
     const keys=new Set();
@@ -217,30 +220,6 @@
     });
   }
 
-  function deduplicateIdenticalPrintings(cards){
-    // PokéWallet can provide multiple product IDs for an identical exact printing.
-    // Keep separate records for different finish lists, stamps or patterns.
-    // Prefer a record with approved art; always keep the choice deterministic.
-    const byKey=new Map();
-    for(const card of cards){
-      const variantKey=(Array.isArray(card.variants)?card.variants:[])
-        .map(v=>String(typeof v==="string"?v:v?.type||"").toLowerCase().trim())
-        .sort().join("|");
-      const key=[String(card.set?.id||"").toLowerCase(),
-        String(card.localId||"").toLowerCase().trim(),
-        String(card.name||"").toLowerCase().trim(),variantKey].join("::");
-      const prior=byKey.get(key);
-      if(!prior){
-        byKey.set(key,card);
-      }else if((!prior._cvArtworkApproved&&card._cvArtworkApproved)||
-        (!prior.tcgplayerUrl&&card.tcgplayerUrl)||
-        (!card._cvArtworkApproved&&!prior._cvArtworkApproved&&
-         String(card._cvProviderId).localeCompare(String(prior._cvProviderId))<0)){
-        byKey.set(key,card);
-      }
-    }
-    return [...byKey.values()];
-  }
   const catalogSetsReady=loadApprovedSets().catch(()=>{ /* TCGdex remains available. */ });
   // Explicit crosswalk: TCGdex set IDs -> Limitless English set codes.
   // Never infer a set code from the card name; wrong artwork is worse than none.
@@ -391,8 +370,8 @@
     return an - bn || as.localeCompare(bs, undefined, {numeric:true}) || a.id.localeCompare(b.id);
   }
   function compareByReleaseDate(a, b) {
-    const dateA = releaseDates.get(setIdFor(a)) || "9999-12-31";
-    const dateB = releaseDates.get(setIdFor(b)) || "9999-12-31";
+    const dateA = releaseDates.get(a._cvExactReference?.set?.id||setIdFor(a)) || "9999-12-31";
+    const dateB = releaseDates.get(b._cvExactReference?.set?.id||setIdFor(b)) || "9999-12-31";
     return dateA.localeCompare(dateB) || cardNumberCompare(a, b);
   }
   // Card brief search responses do not carry set release dates. Resolve them
@@ -501,10 +480,7 @@
       const task = pendingVariants.shift();
       if (!task.label.isConnected) continue;
       activeVariantLoads++;
-      fetch(API + "/" + encodeURIComponent(task.card.id)).then(r => {
-        if (!r.ok) throw Error("No card details");
-        return r.json();
-      }).then(details => {
+      fetchExactDetails(task.card.id).then(details => {
         // Brief search records sometimes omit images; full details may supply them.
         if(details.image && !task.card.image){
           task.card.image=details.image;
@@ -643,9 +619,7 @@
       entry.loading=true;
       renderBatch();
       try{
-        const response=await fetch(API+"/"+encodeURIComponent(card.id));
-        if(!response.ok)throw Error("Card details unavailable");
-        const details=await response.json();
+        const details=await fetchExactDetails(card.id);
         if(!isPhysicalCard(details))throw Error("Only physical Pokémon cards can be requested");
         card._cvDetails=details;
         entry.finishKeys=finishInfo(details).keys;
@@ -782,10 +756,7 @@
   }
   function isSpecialPrinting(name){
     const cleaned=String(name||"").normalize("NFKD").replace(/[\u0300-\u036f]/g,"");
-    return /\b(staff|prerelease|pokemon center|stamped|cosmos|winner|alternate|league|championship|first edition|1st edition)\b/i.test(cleaned);
-  }
-  function canonicalPrintingKey(name,set,number){
-    return comparableSetName(set)+"|"+localNumber(number)+"|"+String(name||"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
+    return /\b(staff|prerelease|pokemon center|stamped|cosmos|winner|alternate|league|championship|first edition|1st edition|shadowless|jumbo|oversized|master ball|poke ball|deck exclusive)\b/i.test(cleaned);
   }
   // Explicit, audited crosswalks. Never infer equivalence from a set prefix.
   const PROVIDER_TCGDEX_SET_IDS=Object.freeze({"22872":"svp"});
@@ -803,7 +774,7 @@
       return Array.isArray(data.cards)?data.cards.filter(isPhysicalCard):[];
     }catch(error){if(error.name==="AbortError")throw error;return [];}
   }
-  function attachExactFallbackArtwork(canonical,external){
+  function attachExactFallbackArtwork(canonical,external,checked=new Set()){
     const canonicalNumbers=new Map();
     for(const c of canonical){
       const k=c.set?.id+"|"+localNumber(c.localId);
@@ -811,7 +782,7 @@
     }
     const aliases=new Map([["22872",["scarlet violet black star promos","scarlet violet promos"]]]);
     for(const c of canonical){
-      if(c._cvArtworkApproved||isSpecialPrinting(c.name))continue;
+      if(c._cvArtworkApproved||c._cvArtworkCard||checked.has(c.id)||isSpecialPrinting(c.name))continue;
       const sid=String(c.set?.id||"").slice(PW_SET_PREFIX.length);
       const knownSets=[comparableSetName(c.set.name),...(aliases.get(sid)||[])];
       const num=localNumber(c.localId);
@@ -828,40 +799,171 @@
     }
     return canonical;
   }
-  function removeDuplicateUnverifiedCards(approved,external){
-    // Cross-provider duplicates are only removed when an exact, unambiguous
-    // printing exists in the canonical catalog. Never merge Staff, stamps,
-    // promos, or multiple PokéWallet printings sharing a collector number.
-    const keys=new Map();
-    const namesFor=c=>{
-      const id=String(c.set?.id||"").replace(/^pw:/,"");
-      const name=comparableSetName(c.set?.name||setNames.get(setIdFor(c)));
-      return id==="22872"
-        ?[name,"scarlet violet black star promos","scarlet violet promos",
-            "svp black star promos"]
-        :[name];
-    };
+  function productId(url){
+    return validatedTcgplayerUrl(url)?.match(/\/product\/(\d+)/i)?.[1]||null;
+  }
+  function collectorIdentity(value){
+    const parts=String(value||"").trim().toLowerCase().split("/").map(x=>x.trim());
+    if(parts.length>2||parts.some(x=>!x))return null;
+    const normalize=x=>x.replace(/^([a-z]*)0+(?=\d)/,"$1");
+    return {number:normalize(parts[0]),denominator:parts.length===2?normalize(parts[1]):null};
+  }
+  function comparableCardName(name){
+    return String(name||"").normalize("NFC").toLowerCase().trim().replace(/\s+/g," ");
+  }
+  function descriptiveBaseName(name){
+    // These are catalog rarity/art labels, not interchangeable stamp/edition
+    // labels. Removing them only nominates a pair for independent product checks.
+    return comparableCardName(name).replace(/(?:[ (]+(?:alternate art secret|alternate art|secret rare|secret)\)?)$/,"").trim();
+  }
+  function deduplicateIdenticalPrintings(cards){
+    const byKey=new Map(),kept=[];
+    for(const card of cards){
+      const number=collectorIdentity(card.localId);
+      const product=productId(card.tcgplayerUrl);
+      // Separate rows without independent identity evidence. Same number and
+      // name do not by themselves identify staff, editions, finishes or stamps.
+      if(!card.set?.id||!number||!product){kept.push(card);continue;}
+      const variants=(Array.isArray(card.variants)?card.variants:[])
+        .map(v=>JSON.stringify(v)).sort();
+      const key=JSON.stringify([card.set.id,number.number,number.denominator,
+        comparableCardName(card.name),product,variants]);
+      const previous=byKey.get(key);
+      if(!previous){byKey.set(key,card);continue;}
+      const rank=c=>Number(!!c._cvArtworkApproved)*2+Number(!!cardMarketRows(c).length);
+      if(rank(card)>rank(previous)||(rank(card)===rank(previous)&&card.id<previous.id))byKey.set(key,card);
+    }
+    return [...byKey.values(),...kept];
+  }
+  function candidatePrintingPairs(approved,external){
+    const keys=new Map(),counts=new Map();
+    for(const c of [...approved,...external]){
+      const id=setIdFor(c), n=collectorIdentity(c.localId);
+      if(!id||!n)continue;
+      const k=id+"|"+n.number;
+      counts.set(k,(counts.get(k)||0)+1);
+    }
     for(const c of approved){
-      for(const name of namesFor(c)){
+      const n=collectorIdentity(c.localId), id=setIdFor(c);
+      if(!n||!productId(c.tcgplayerUrl)||counts.get(id+"|"+n.number)!==1)continue;
+      const names=new Set([comparableSetName(c.set?.name)]);
+      if(id==="pw:22872")for(const alias of ["scarlet violet black star promos","scarlet violet promos","svp black star promos"])names.add(alias);
+      for(const name of names){
         if(!name)continue;
-        const key=name+"|"+localNumber(c.localId);
-        if(!keys.has(key))keys.set(key,[]);
-        keys.get(key).push(c);
+        const k=name+"|"+n.number;
+        if(!keys.has(k))keys.set(k,[]);
+        keys.get(k).push(c);
       }
     }
-    const seenExternal=new Set();
-    return external.filter(c=>{
-      if(seenExternal.has(c.id))return false;
-      seenExternal.add(c.id);
-      const setName=comparableSetName(c.set?.name||setNames.get(setIdFor(c)));
-      if(!setName)return true;
-      const peers=keys.get(setName+"|"+localNumber(c.localId))||[];
-      // Distinct variants remain visible. A uniquely matched canonical
-      // card supersedes a duplicate TCGdex search hit.
-      return !(peers.length===1&&
-        comparableSetName(peers[0].name)===comparableSetName(c.name)&&
-        isSpecialPrinting(peers[0].name)===isSpecialPrinting(c.name));
+    return external.flatMap(e=>{
+      const n=collectorIdentity(e.localId),sid=setIdFor(e);
+      const setName=comparableSetName(e.set?.name||setNames.get(sid));
+      if(!n||!setName||counts.get(sid+"|"+n.number)!==1||isSpecialPrinting(e.name))return [];
+      const peers=keys.get(setName+"|"+n.number)||[];
+      if(peers.length!==1)return [];
+      const c=peers[0], a=collectorIdentity(c.localId);
+      const nameMatches=comparableCardName(c.name)===comparableCardName(e.name)||
+        descriptiveBaseName(c.name)===comparableCardName(e.name);
+      const cHasSpecial=isSpecialPrinting(c.name)&&
+        (!nameMatches||isSpecialPrinting(descriptiveBaseName(c.name)));
+      return nameMatches&&!cHasSpecial&&(!a.denominator||!n.denominator||a.denominator===n.denominator)
+        ?[{canonical:c,external:e}]:[];
     });
+  }
+  function exactReferenceForPair(c,e,d){
+    if(!d||d.id!==e.id||d.set?.id!==setIdFor(e)||
+      comparableCardName(d.name)!==comparableCardName(e.name))return null;
+    const n=collectorIdentity(c.localId), external=collectorIdentity(d.localId);
+    const official=Number(d.set?.cardCount?.official);
+    if(!n||!external||n.number!==external.number)return null;
+    const prefix=external.number.match(/^[a-z]+(?=\d+$)/)?.[0]||"";
+    const totals=external.denominator?[external.denominator]:official>0
+      ?[String(official),prefix+official]:[];
+    if(n.denominator&&!totals.includes(n.denominator))return null;
+    // Unknown or conflicting finishes are not a match. Never hide a distinct
+    // variant merely because the product number is shared across its finishes.
+    const supported={normal:"normal",holo:"holo",reverse:"reverse"};
+    const pw=approvedFinishKeys(c);
+    if(!pw.length||c.variants.some(v=>typeof v!=="string"&&
+       (!v||Object.keys(v).some(k=>k!=="type"))))return null;
+    const raw=c.variants.map(v=>String(typeof v==="string"?v:v.type).toLowerCase().replace(/[^a-z]+/g," ").trim());
+    if(raw.some(k=>!["normal","non holo","non holofoil","holo","holofoil","reverse holo","reverse holofoil"].includes(k)))return null;
+    const variants=d.variants_detailed;
+    if(!Array.isArray(variants)||!variants.length||d.variants?.firstEdition===true||d.variants?.wPromo===true)return null;
+    if(/(?:^|\/)ja(?:[_-]JP)?[\/-]/i.test(c.image||"")||
+      /^https:\/\/assets\.tcgdex\.net\/(?!en\/)/i.test(d.image||""))return null;
+    const expected=productId(c.tcgplayerUrl);
+    const confirmed=new Set();
+    for(const variant of variants){
+      if(!variant||!Object.hasOwn(supported,variant.type)||
+        (variant.size&&variant.size!=="standard")||
+        Object.keys(variant).some(k=>!["type","size","thirdParty","variantId","pricing","foil"].includes(k))||
+        // Rainbow is a descriptor of the sole exact secret-rare product,
+        // not permission to hide another stamped/patterned variant.
+        (Object.hasOwn(variant,"foil")&&!(variant.foil==="rainbow"&&variant.type==="holo"&&
+          variants.length===1&&/^(?:secret|rainbow) rare$/i.test(c.rarity||"")))||
+        String(variant.thirdParty?.tcgplayer??"")!==expected||
+        d.variants?.[variant.type]===false||confirmed.has(variant.type))return null;
+      confirmed.add(variant.type);
+    }
+    if(confirmed.size!==pw.length||pw.some(k=>!confirmed.has(k))||
+      Object.keys(supported).some(k=>d.variants?.[k]===true&&!confirmed.has(k)))return null;
+    const prices=d.pricing?.tcgplayer;
+    // Do not inherit a market price unless that exact product and finish
+    // are attributed in the source. Never label a market value as NM-only.
+    const finishForPrice={normal:"normal",holo:"holo",holofoil:"holo",reverse:"reverse","reverse-holofoil":"reverse"};
+    const exactPrices=prices?.unit==="USD"?Object.fromEntries(Object.entries(prices).filter(([key,row])=>
+      confirmed.has(finishForPrice[key])&&String(row?.productId??"")===expected)):{};
+    return {...d,pricing:{tcgplayer:{...exactPrices,unit:"USD",updated:prices?.updated}}};
+  }
+  const exactDetailsCache=new Map();
+  async function fetchExactDetails(id,signal){
+    if(signal?.aborted)throw signal.reason;
+    if(exactDetailsCache.has(id))return exactDetailsCache.get(id);
+    const response=await fetch(API+"/"+encodeURIComponent(id),{signal});
+    if(!response.ok)throw Error("Card details unavailable");
+    const details=await response.json();
+    if(details?.id!==id)throw Error("Unexpected card identity");
+    if(exactDetailsCache.size>=600)exactDetailsCache.delete(exactDetailsCache.keys().next().value);
+    exactDetailsCache.set(id,details);
+    return details;
+  }
+  async function resolveDuplicateSearchCards(approved,external,signal,{historicalOnly=false}={}){
+    const canonical=deduplicateIdenticalPrintings(approved);
+    const uniqueExternal=[...new Map(external.map(c=>[c.id,c])).values()];
+    const pairs=candidatePrintingPairs(canonical,uniqueExternal);
+    const duplicateIds=new Set();
+    // Bound work in large searches. If a reference is unavailable or times
+    // out, leave both results visible rather than hiding a possible printing.
+    const budget=new AbortController(),deadline=budget.signal;
+    const abort=()=>budget.abort();
+    if(signal.aborted)abort();
+    signal.addEventListener("abort",abort,{once:true});
+    const timer=pairs.length?setTimeout(abort,5500):null;
+    let cursor=0;
+    async function worker(){
+      while(cursor<pairs.length&&!deadline.aborted){
+        const {canonical:c,external:e}=pairs[cursor++];
+        if(historicalOnly&&c._cvArtworkApproved)continue;
+        try{
+          const d=await fetchExactDetails(e.id,deadline);
+          const reference=exactReferenceForPair(c,e,d);
+          if(!reference)continue;
+          duplicateIds.add(e.id);
+          c._cvExactReference=reference;
+          if(!c._cvArtworkApproved)c._cvArtworkCard=e;
+        }catch{ /* Preserve both when exact identity cannot be verified. */ }
+      }
+    }
+    try{
+      await Promise.all(Array.from({length:Math.min(12,pairs.length)},()=>worker()));
+    }finally{
+      clearTimeout(timer);
+      signal.removeEventListener("abort",abort);
+    }
+    attachExactFallbackArtwork(canonical,uniqueExternal,new Set(pairs.map(pair=>pair.canonical.id)));
+    return {cards:[...canonical,...(historicalOnly?[]:uniqueExternal.filter(e=>!duplicateIds.has(e.id)))],
+      complete:!deadline.aborted};
   }
   async function attachPokewalletGapImages(cards){
     if(!supabaseClient)return;
@@ -911,9 +1013,11 @@
         const historical=approved.some(c=>!c._cvArtworkApproved)
           ?await externalArtForSet(setId,searchController.signal):[];
         if(id!==requestId)return;
-        const cards=attachExactFallbackArtwork(deduplicateIdenticalPrintings(approved),historical).sort(cardNumberCompare);
+        const resolved=await resolveDuplicateSearchCards(approved,historical,searchController.signal,{historicalOnly:true});
+        const cards=resolved.cards.sort(cardNumberCompare);
+        if(id!==requestId)return;
         const message=cards.length?cards.length+" cards found.":"No matching cards found.";
-        cache.set(cacheKey,{cards,message});
+        if(resolved.complete)cache.set(cacheKey,{cards,message});
         render(cards);feedback(message);return;
       }
       await pocketCatalog;
@@ -968,13 +1072,15 @@
         datesIncomplete=await resolveReleaseDates(validExternal,searchController.signal,id);
         if(id!==requestId)return;
       }
-      const verified=attachExactFallbackArtwork(deduplicateIdenticalPrintings(approved||[]),validExternal);
-      const cards=[...verified,...removeDuplicateUnverifiedCards(verified,validExternal)];
+      await setNamesReady;
+      if(id!==requestId)return;
+      const {cards,complete}=await resolveDuplicateSearchCards(approved||[],validExternal,searchController.signal);
+      if(id!==requestId)return;
       const sorted=browseSet?cards.sort(cardNumberCompare):cards.sort(compareByReleaseDate);
       const message=sorted.length
         ?sorted.length+" cards found"+(datesIncomplete?" · unknown release dates listed last":"")
         :approved===null?"Search is temporarily unavailable.":"No matching cards found.";
-      cache.set(cacheKey,{cards:sorted,message});
+      if(complete)cache.set(cacheKey,{cards:sorted,message});
       if(cache.size>30)cache.delete(cache.keys().next().value);
       render(sorted);feedback(message);
     }catch(error){
@@ -1060,9 +1166,7 @@
     panel.hidden = false; selectedCard = null; populateFinishOptions([]); body.textContent = "Loading exact card details…";
     panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
     try {
-      const response = await fetch(API + "/" + encodeURIComponent(card.id), {signal: selectedController.signal});
-      if (!response.ok) throw new Error("Unable to fetch card details");
-      const details = await response.json();
+      const details = await fetchExactDetails(card.id,selectedController.signal);
       if (!isPhysicalCard(details) || String(details.set?.serie?.id || details.set?.serie || "").toLowerCase() === "tcgp") { body.textContent = "Digital-only cards are not supported."; return; }
       const box = document.createElement("div"); box.className = "selected-detail";
       const img = picture({...card,...details,image:details.image||card.image||null}, true);

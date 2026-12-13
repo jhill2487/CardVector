@@ -16,11 +16,10 @@ test("public search uses approved provider printing IDs before historical fallba
  assert.match(source,/approvedCards\(query,field,chosenSet\)/);
  assert.match(source,/p_set_id:providerSetId/);
  assert.match(source,/if\(chosenSet\.startsWith\(PW_SET_PREFIX\)\)/);
- assert.match(source,/removeDuplicateUnverifiedCards\(verified,validExternal\)/);
+ assert.match(source,/resolveDuplicateSearchCards\(approved\|\|\[\],validExternal,searchController.signal\)/);
  assert.match(source,/approvedImageUrl\(row\.image_path\)/);
  assert.match(source,/_cvArtworkApproved:!!image/);
- assert.match(source,/attachExactFallbackArtwork\(deduplicateIdenticalPrintings\(approved\),historical\)/);
- assert.match(source,/attachExactFallbackArtwork\(deduplicateIdenticalPrintings\(approved\|\|\[\]\),validExternal\)/);
+ assert.match(source,/resolveDuplicateSearchCards\(approved,historical,searchController.signal,\{historicalOnly:true\}\)/);
  assert.match(source,/isApprovedCard\(card\)/);
 });
 test("verified PokéWallet cards remain selectable and can become wanted requests",()=>{
@@ -35,7 +34,7 @@ test("unverified artwork is excluded from the public card source",()=>{
  assert.doesNotMatch(source,/from\("cv_admin_pokewallet_catalog"\)/);
  assert.doesNotMatch(source,/POKEWALLET_API_KEY/);
  assert.doesNotMatch(page,/id="wanted-build"|Search build:/);
- assert.match(page,/search-savefix-20261110\.js\?v=20261123batch1/);
+ assert.match(page,/search-savefix-20261110\.js\?v=20261213-printing-identity/);
 });
 
 test("compact search presents pricing without presenting import diagnostics",()=>{
@@ -67,7 +66,7 @@ test("artwork fallback refuses duplicate-number and special stamp mismatches",()
   setIdFor:c=>c.set?.id||String(c.id).split("-")[0],
   isPhysicalCard:()=>true,fetch:async()=>({ok:true,json:async()=>({cards:[]})})};
  vm.runInNewContext(source.slice(start,end)+
-  "\nthis.testFallback=attachExactFallbackArtwork;this.testDedupe=removeDuplicateUnverifiedCards;this.isSpecial=isSpecialPrinting;",ctx);
+  "\nthis.testFallback=attachExactFallbackArtwork;this.isSpecial=isSpecialPrinting;",ctx);
  const pk=(id,name,num)=>({
    id:"pw:"+id,_cvProviderId:id,_cvApproved:true,_cvArtworkApproved:false,
    name,localId:num,set:{id:"pw:22872",name:"SV: Scarlet & Violet Promo Cards"},image:null
@@ -76,12 +75,6 @@ test("artwork fallback refuses duplicate-number and special stamp mismatches",()
  const regular=pk("pk_regular","Pikachu","027");
  ctx.testFallback([regular],[external]);
  assert.equal(regular._cvArtworkCard,external);
- assert.equal(ctx.testDedupe([regular],[external]).length,0);
- // Two matching providers show only one card tile; genuinely distinct printings remain.
- const unrelated={...external,id:"svp-28",localId:"028"};
- assert.equal(ctx.testDedupe([regular],[external,unrelated]).length,1);
- const special={...external,id:"svp-27-staff",name:"Pikachu Staff"};
- assert.equal(ctx.testDedupe([regular],[special]).length,1);
 
  const duplicate=pk("pk_duplicate","Pikachu 027 Prerelease Staff","027");
  ctx.testFallback([regular,duplicate],[external]);
@@ -105,28 +98,101 @@ test("market reference stays inline and never claims verified NM pricing",()=>{
  assert.match(source,/appendTcgplayerSearchLink\(text/);
 });
 
-test("duplicate PokéWallet product IDs do not duplicate the same exact printing",()=>{
- const start=source.indexOf("  function deduplicateIdenticalPrintings(");
- const end=source.indexOf("  const catalogSetsReady=",start);
- assert.ok(start>=0&&end>start);
- const ctx={};
- vm.runInNewContext(source.slice(start,end)+";this.dedupe=deduplicateIdenticalPrintings;",ctx);
- const card=(id,name,variants=["Holofoil"])=>({
-   id:"pw:"+id,_cvProviderId:id,_cvArtworkApproved:false,
-   name,localId:"063/086",set:{id:"pw:24325"},variants,
- });
- const items=[
-   card("pk_a","Klinklang Master Ball Pattern"),
-   card("pk_b","Klinklang Master Ball Pattern"),
-   card("pk_c","Klinklang Poke Ball Pattern"),
-   card("pk_d","Klinklang"),
-   card("pk_e","Klinklang",["Reverse Holofoil"])
+function resolverFixtures(references={}){
+ const start=source.indexOf("  function comparableSetName(");
+ const end=source.indexOf("  async function attachPokewalletGapImages(",start);
+ const finishes=source.slice(source.indexOf("  function approvedFinishKeys("),source.indexOf("  function approvedImageUrl("));
+ const url=source.slice(source.indexOf("  function validatedTcgplayerUrl("),source.indexOf("  function marketUpdatedAt("));
+ const setNames=new Map([["swsh7","Evolving Skies"],["swsh9tg","Brilliant Stars Trainer Gallery"],["base1","Base Set"],["sv8.5","Prismatic Evolutions"],["svp","Scarlet & Violet Black Star Promos"]]);
+ const ctx={AbortController,setTimeout,clearTimeout,API:"https://api.example.test/cards",PW_SET_PREFIX:"pw:",setNames,
+  setIdFor:c=>c.set?.id,
+  fetch:async url=>{
+    const ref=references[url.split("/").at(-1)];
+    return {ok:!!ref,json:async()=>ref};
+  }};
+ vm.runInNewContext(url+finishes+source.slice(start,end)+
+  ";this.dedupe=deduplicateIdenticalPrintings;this.resolve=resolveDuplicateSearchCards;",ctx);
+ return ctx;
+}
+const run=(ctx,a,b,options)=>ctx.resolve(a,b,new AbortController().signal,options);
+function canonical(id,name,number,product=246723,{id:setId="pw:2848",name:setName="SWSH07: Evolving Skies",variants=["Holofoil"],art=true}={}){
+ return {id:"pw:"+id,_cvProviderId:id,_cvApproved:true,_cvArtworkApproved:art,name,localId:number,set:{id:setId,name:setName},tcgplayerUrl:product?"https://www.tcgplayer.com/product/"+product:null,variants};
+}
+function external(id,name,number,set="swsh7"){return {id,name,localId:number,set:{id:set}};}
+function detail(e,product=246723,n=203,type="holo",extra={}){
+ return {...e,...extra,set:{...e.set,cardCount:{official:n}},
+  variants:extra.variants||{[type]:true},
+  variants_detailed:extra.variants_detailed||[{type,size:"standard",thirdParty:{tcgplayer:product}}],
+  pricing:{tcgplayer:{unit:"USD",updated:"2026-12-13",holofoil:{productId:product,marketPrice:100},
+    normal:{productId:1,marketPrice:1}}}};
+}
+test("resolves separate Umbreon 214 and 215 printings, retains exact price and canonical IDs",async()=>{
+ const e214=external("swsh7-214","Umbreon VMAX","214");
+ const e215=external("swsh7-215","Umbreon VMAX","215");
+ const a214={...canonical("pk214","Umbreon VMAX Secret","214/203",246722),rarity:"Secret Rare"};
+ const a215=canonical("pk215","Umbreon VMAX Alternate Art Secret","215/203");
+ const jp=canonical("pkJP","Umbreon VMAX","095/069",570557,{id:"pw:23637",name:"S6a: Eevee Heroes"});
+ const rainbow=detail(e214,246722,203,"holo",{variants_detailed:[{type:"holo",size:"standard",foil:"rainbow",thirdParty:{tcgplayer:246722}}]});
+ const ctx=resolverFixtures({[e214.id]:rainbow,[e215.id]:detail(e215)});
+ const {cards}=await run(ctx,[a214,a215,jp],[e215,e214,e214]);
+ assert.deepEqual(Array.from(cards,c=>c.id),["pw:pk214","pw:pk215","pw:pkJP"]);
+ assert.equal(cards[1]._cvProviderId,"pk215");
+ assert.equal(cards[1]._cvExactReference.pricing.tcgplayer.holofoil.marketPrice,100);
+ assert.equal(cards[1]._cvExactReference.pricing.tcgplayer.normal,undefined);
+ assert.equal(jp._cvExactReference,undefined);
+});
+test("does not collapse missing, conflicting, differently denominated or specialty prints",async()=>{
+ const e=external("swsh7-215","Umbreon VMAX","215");
+ const a=canonical("pk215","Umbreon VMAX Alternate Art Secret","215/203");
+ const cases=[
+  [a,null],[a,detail(e,900)],[a,detail(e,246723,220)],
+  [a,detail(e,246723,203,"reverse")],
+  [{...a,image:"https://images.cardvector.app/archive/cards/ja/s6a/card.webp"},detail(e)],
+  [a,detail(e,246723,203,"holo",{image:"https://assets.tcgdex.net/ja/swsh/swsh7/215"})],
+  [a,detail(e,246723,203,"holo",{variants:{holo:true,firstEdition:true}})],
+  [a,detail(e,246723,203,"holo",{variants_detailed:[{type:"holo",stamp:"Staff",thirdParty:{tcgplayer:246723}}]})],
+  [{...a,rarity:"Secret Rare"},detail(e,246723,203,"holo",{variants_detailed:[{type:"holo",foil:"master ball",thirdParty:{tcgplayer:246723}}]})],
+  [canonical("staff","Umbreon VMAX Staff","215/203"),detail(e)],
+  [canonical("ball","Umbreon VMAX Poké Ball Pattern","215/203"),detail(e)],
+  [canonical("variant","Umbreon VMAX","215/203",246723,{variants:["Holofoil","Poké Ball"]}),detail(e)],
  ];
- const merged=ctx.dedupe(items);
- assert.equal(merged.length,4);
- assert.equal(merged.filter(c=>c.name==="Klinklang Master Ball Pattern").length,1);
- assert.equal(merged.filter(c=>c.name==="Klinklang Poke Ball Pattern").length,1);
- assert.equal(merged.filter(c=>c.name==="Klinklang").length,2);
+ for(const [candidate,d] of cases){
+   const {cards}=await run(resolverFixtures({[e.id]:d}),[{...candidate}],[e]);
+   assert.equal(cards.length,2);
+ }
+ const second=canonical("staff","Umbreon VMAX Staff","215/203",55);
+ assert.equal((await run(resolverFixtures({[e.id]:detail(e)}),[a,second],[e])).cards.length,3);
+});
+test("legacy promos, old editions, prefixed numbers and no-art records preserve identity",async()=>{
+ const tg=external("swsh9tg-TG23","Umbreon VMAX","TG23","swsh9tg");
+ const old=external("base1-4","Charizard","4","base1");
+ const promo=external("svp-27","Pikachu","27","svp");
+ const recent=external("sv8.5-025","Eevee","025","sv8.5");
+ const oldDetail=detail(old,42382,102,"holo",{variants:{holo:true,firstEdition:true}});
+ const ctx=resolverFixtures({[tg.id]:detail(tg,264206,30),
+  [old.id]:oldDetail,[promo.id]:detail(promo,30,101),[recent.id]:detail(recent,50,131,"normal")});
+ const a=canonical("tg","Umbreon VMAX","TG023/TG30",264206,{id:"pw:3020",name:"Brilliant Stars Trainer Gallery",art:false});
+ const b=canonical("base","Charizard","004/102",42382,{id:"pw:1",name:"Base Set"});
+ const c=canonical("promo","Pikachu","027",30,{id:"pw:22872",name:"SV: Scarlet & Violet Promo Cards"});
+ const d=canonical("recent","Eevee","025/131",50,{id:"pw:64",name:"Prismatic Evolutions",variants:["Normal"]});
+ const {cards}=await run(ctx,[a,b,c,d],[tg,old,promo,recent]);
+ assert.equal(cards.length,5);
+ assert.ok(cards.includes(old));
+ assert.equal(a._cvArtworkCard,tg);
+ assert.equal((await run(ctx,[a,b],[tg,old],{historicalOnly:true})).cards.length,2);
+ assert.deepEqual(Array.from((await run(ctx,[],[old,tg,old])).cards,c=>c.id),[old.id,tg.id]);
+});
+test("same-provider rows only collapse with matching number, product and finish identity",()=>{
+ const ctx=resolverFixtures();
+ const a=canonical("a","Klinklang Master Ball Pattern","063/086",1,{art:false});
+ const b=canonical("b","Klinklang Master Ball Pattern","63/86",1);
+ const poke=canonical("poke","Klinklang Poke Ball Pattern","63/86",1);
+ const normal=canonical("normal","Klinklang","63/86",2,{variants:["Normal"]});
+ const reverse=canonical("reverse","Klinklang","63/86",2,{variants:["Reverse Holofoil"]});
+ const unknown=canonical("unknown","Klinklang","63/86",null);
+ const unknown2=canonical("unknown2","Klinklang","63/86",null);
+ assert.deepEqual(Array.from(ctx.dedupe([a,b,poke,normal,reverse,unknown,unknown2]),c=>c.id),
+  ["pw:b","pw:poke","pw:normal","pw:reverse","pw:unknown","pw:unknown2"]);
 });
 
 test("set-filtered bulk wanted requests preserve every card's exact identity and finish",()=>{
