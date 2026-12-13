@@ -16,8 +16,9 @@ const migration=name=>readFileSync(join(__dirname,"../../supabase/migrations",na
     create table cv_admin_pokewallet_market(provider_id text primary key, rarity text,tcgplayer_url text,tcgplayer_prices jsonb,fetched_at timestamptz);
     create table cv_wanted_requests(source text constraint cv_wanted_requests_source_check check(source in ('pokewallet','tcgdex')),card_id text,preferred_finish text);
     insert into cv_wanted_requests values ('pokewallet','legacy','holo');
-    insert into cv_admin_set_languages values ('old','eng'),('energy','eng');
+    insert into cv_admin_set_languages values ('old','eng'),('energy','eng'),('sm7','jap');
     insert into cv_admin_pokewallet_catalog values
+     ('sm7_1','sm7','SM7: Celestial Storm','Fixture','001','["holo"]','missing',null),
      ('old_1','old','Old set','Charizard','001','["holo"]','missing',null),
      ('old_2','old','Old set','Bulbasaur','002','["holo"]','matched','should-not-leak.jpg'),
      ('en_1','energy','Mega Energies','Fire Energy','001','["holo"]','matched','approved.jpg'),
@@ -34,6 +35,7 @@ const migration=name=>readFileSync(join(__dirname,"../../supabase/migrations",na
        'holo','cards/ja/m7/private-'||n||'.avif',repeat('a',64),'independent_visual' from generate_series(1,114)n;
   `);
   await db.exec(migration("20261213220000_publish_verified_card_printings.sql"));
+  await db.exec(migration("20261213220200_prioritize_exact_printed_set_codes.sql"));
   await db.exec("set role anon");
   for(const query of ["Aura Seeker","ハドウシーカー","M7"]){
     const {rows}=await db.query("select * from cv_public_catalog_search($1,'set')",[query]);
