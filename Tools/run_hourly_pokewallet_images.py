@@ -7,6 +7,7 @@ proceeding to the next, retry incomplete sets on later hours, and automatically
 approve fully verified sets without a human reviewer impersonation.
 """
 import collections
+from datetime import datetime, timedelta, timezone
 import json
 import os
 import re
@@ -21,6 +22,19 @@ from audit_r2_catalog_matches import (artwork_keys, folder_and_filename, parse_s
 # A runtime bound, not a quota. Every request is still reserved atomically
 # against both limits. Uncharged responses can make attempts exceed 100.
 MAX_ATTEMPTS_PER_RUN = 120
+MISS_TABLE = "cv_admin_pokewallet_image_misses"
+MISS_COOLDOWN = timedelta(days=7)
+
+
+def record_image_miss(headers, provider_id, status):
+    # Store only a confirmed endpoint miss, never a 429, network or decode failure.
+    if status not in (404,410) or not importer.VALID_ID.fullmatch(provider_id):
+        raise ValueError("Invalid PokéWallet image miss")
+    retry_at=(datetime.now(timezone.utc)+MISS_COOLDOWN).isoformat()
+    importer.request(importer.DB+MISS_TABLE+"?on_conflict=provider_id",
+                     {**headers,"Prefer":"resolution=merge-duplicates,return=minimal"},
+                     method="POST",payload={"provider_id":provider_id,
+                                            "http_status":status,"retry_at":retry_at})
 # Major expansions first. Keep these eligible when the main queue is clear.
 LOWEST_PRIORITY_SET_IDS = frozenset({"2282", "22880"})  # World Championship Decks, Prize Pack Series
 BASE_SET_ARCHIVE_FOLDERS = {
@@ -322,7 +336,12 @@ def canonical_code(code):
     return re.sub(r"^([a-z]+)0+(\d)",r"\1\2",code.lower())
 
 
-def eligible_sets(headers, r2_keys=(), *, stage_archive=False):
+def eligible_sets(headers, r2_keys=(), *, stage_archive=False, use_cooldown=False):
+    miss_rows=records(MISS_TABLE,"provider_id,retry_at",headers,
+                      order="provider_id") if use_cooldown else []
+    now=datetime.now(timezone.utc)
+    retry_at={row["provider_id"]:datetime.fromisoformat(row["retry_at"].replace("Z","+00:00"))
+              for row in miss_rows}
     languages = {str(x["set_id"]): x for x in
                  records("cv_admin_set_languages",
                          "set_id,language,expected_card_count", headers)}
@@ -362,6 +381,15 @@ def eligible_sets(headers, r2_keys=(), *, stage_archive=False):
         missing=[c for c in unstaged if c['provider_id'] not in covered]
         if not missing:
             continue
+        cooling=[c["provider_id"] for c in missing
+                 if c["provider_id"] in retry_at and retry_at[c["provider_id"]]>now]
+        cooling_set=set(cooling)
+        eligible=[c for c in missing if c["provider_id"] not in cooling_set]
+        retry_ids=[c["provider_id"] for c in eligible if c["provider_id"] in retry_at]
+        if not eligible:
+            print(json.dumps({"set_id":set_id,"cooldown_deferred":len(cooling),
+                              "retry_at":min(retry_at[pid] for pid in cooling).isoformat()}),flush=True)
+            continue
         if any(not importer.VALID_ID.fullmatch(c["provider_id"]) for c in missing):
             print("Skipping invalid provider identity in set " + set_id, flush=True)
             continue
@@ -380,13 +408,15 @@ def eligible_sets(headers, r2_keys=(), *, stage_archive=False):
         # not ready. Prioritize only sets this run can fully stage.
         quick_finish = (
             ready_for_review > 0
-            and 1 <= len(missing) <= 2
+            and not cooling and 1 <= len(missing) <= 2
             and len(group) - ready_for_review == len(missing)
         )
         result.append({
             "ready_or_matched": ready_for_review, "quick_finish": quick_finish,
             "set_id": set_id, "slug": slug_for(group[0]["set_name"]),
-            "count": len(group), "missing": len(missing),
+            "count": len(group), "missing": len(eligible),
+            "cooldown_ids": cooling, "retry_ids": retry_ids,
+            "retry_only": len(eligible)==len(retry_ids),
             "partially_staged": partially_staged,
             "covered_ids": covered_ids,
         })
@@ -398,6 +428,7 @@ def eligible_sets(headers, r2_keys=(), *, stage_archive=False):
                   records("cv_admin_image_import_priority","set_id",headers)}
     result.sort(key=lambda s:(
         s["set_id"] in LOWEST_PRIORITY_SET_IDS,
+        s["retry_only"],
         0 if s["set_id"] in priority_ids or (preferred and s["set_id"] == preferred) else 1,
         0 if s["quick_finish"] else 1,
         s["missing"] if s["quick_finish"] else 0,
@@ -420,7 +451,7 @@ def run():
     # Existing archive files cost zero PokéWallet calls and should still
     # enter the review queue when an hourly or daily provider limit is reached.
     keys=artwork_keys()  # fail closed if R2 cannot be checked
-    candidates=eligible_sets(headers,keys,stage_archive=True)
+    candidates=eligible_sets(headers,keys,stage_archive=True,use_cooldown=True) if budget else eligible_sets(headers,keys,stage_archive=True)
     if not budget:
         return
     print(json.dumps({"eligible_sets":len(candidates),"r2_objects_checked":len(keys),
@@ -450,7 +481,10 @@ def run():
         covered_ids=candidate.get("covered_ids",[])
         batch=importer.run(limit=min(tries_left,candidate["missing"]),delay=5.0,
                            before_request=reserve_image,after_request=observe_provider,
-                           skip_provider_ids=covered_ids)
+                           skip_provider_ids=covered_ids,
+                           defer_provider_ids=candidate.get("cooldown_ids",[]),
+                           retry_provider_ids=candidate.get("retry_ids",[]),
+                           on_unavailable=lambda pid,status: record_image_miss(headers,pid,status))
         attempted=batch["attempted"]
         attempted_total+=attempted
         runs.append({"set_id":candidate["set_id"],"attempted":attempted,
