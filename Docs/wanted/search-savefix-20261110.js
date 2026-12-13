@@ -1100,10 +1100,15 @@
       // Both computations gate the stable result order, but neither depends
       // on the other. Artwork lookup belongs to viewport hydration instead.
       if(validExternal.length&&!browseSet)feedback("Checking set release dates…");
+      const dates=validExternal.length&&!browseSet
+        ?resolveReleaseDates(validExternal,searchController.signal,id):Promise.resolve(false);
+      // A newly listed set can lack a name in the initial registry. Keep the
+      // original fallback in that case: date details supply its exact set name
+      // before matching. Known sets can safely do both in parallel.
+      const missingSetName=!browseSet&&validExternal.some(c=>!c.set?.name&&!setNames.get(setIdFor(c)));
+      const identity=()=>resolveDuplicateSearchCards(approved||[],validExternal,searchController.signal);
       const [{cards,complete},datesIncomplete]=await Promise.all([
-        resolveDuplicateSearchCards(approved||[],validExternal,searchController.signal),
-        validExternal.length&&!browseSet
-          ?resolveReleaseDates(validExternal,searchController.signal,id):false
+        missingSetName?dates.then(identity):identity(),dates
       ]);
       if(id!==requestId)return;
       const sorted=browseSet?cards.sort(cardNumberCompare):cards.sort(compareByReleaseDate);

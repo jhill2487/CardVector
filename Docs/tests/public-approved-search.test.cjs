@@ -277,3 +277,7 @@ test("tile hydration batches only visible missing artwork lookups",async()=>{
  assert.deepEqual(shown,["direct","gap"]);
  assert.equal(context.tiles.has(c),true);
 });
+
+test("deduplication still waits for an exact set name when the set registry is incomplete",()=>{
+ assert.match(source,/missingSetName\?dates\.then\(identity\):identity\(\),dates/);
+});
