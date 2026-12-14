@@ -417,9 +417,12 @@
     choices.replaceChildren();
     preferred.disabled = !keys.length;
     fieldset.disabled = !keys.length;
+    fieldset.hidden = keys.length < 2;
+    const status = $("finish-status");
+    status.hidden = keys.length === 1;
     if (!keys.length) {
       preferred.add(new Option("Finish data unavailable", ""));
-      $("finish-status").textContent = "Card finish availability is not confirmed. Please try another card or retry later; this request cannot be saved with an unverified finish.";
+      status.textContent = "Card finish availability is not confirmed. Please try another card or retry later; this request cannot be saved with an unverified finish.";
       return;
     }
     if (keys.length > 1) preferred.add(new Option("Select a finish", ""));
@@ -443,10 +446,9 @@
     }
     preferred.onchange = ()=>{sync();if(selectedCard?.priceCard)showInlinePricing(selectedCard.priceCard);};
     sync();
-    fieldset.hidden = keys.length === 1;
-    $("finish-status").textContent = keys.length === 1
-      ? "This card is available as " + finishNames[keys[0]] + " only."
-      : "Only finishes documented for this exact card can be selected.";
+    status.textContent = keys.length > 1
+      ? "Only finishes documented for this exact card can be selected."
+      : "";
   }
   const pendingVariants = [];
   // Defer artwork fallbacks and finish details together until the tile is
@@ -491,14 +493,15 @@
   let activeVariantLoads = 0;
   function variantLabel(details) {
     const info=finishInfo(details);
-    const available=info.keys.map(key=>finishNames[key]);
-    const label=available.length?available.join(" · "):"Finish information not available";
+    const label=info.keys.map(key=>finishNames[key]).join(" · ");
+    // A lone catalog guess is neither a buyer choice nor a confirmed finish.
+    if(info.keys.length<2)return info.verified&&!info.warning?label:"";
     return info.source==="reviewed"?label+" · Reviewed":label+(info.warning?" · Needs verification":"");
   }
   function enqueueVariant(card, label) {
     if(isApprovedCard(card)){
       const keys=approvedFinishKeys(card);
-      label.textContent=keys.length?keys.map(k=>finishNames[k]).join(" · ")+" · Approved PokéWallet":"Finish information requires verification";
+      label.textContent=keys.map(k=>finishNames[k]).join(" · ");
       return;
     }
     if (variantCache.has(card.id)) { label.textContent = variantCache.get(card.id); return; }
@@ -526,7 +529,7 @@
         variantCache.set(task.card.id,label);
         if (variantCache.size > 1500) variantCache.delete(variantCache.keys().next().value);
         if (task.label.isConnected) task.label.textContent = label;
-      }).catch(() => { if (task.label.isConnected) task.label.textContent = "Finishes unavailable"; })
+      }).catch(() => { if (task.label.isConnected) task.label.textContent = ""; })
         .finally(() => { activeVariantLoads--; runVariantQueue(); });
     }
   }
@@ -1219,7 +1222,10 @@
       const finishes = finishKeys.map(key => finishNames[key]);
       populateFinishOptions(finishKeys);
       const finishLabel = document.createElement("p");
-      finishLabel.textContent = "Available finishes: " + (finishes.length ? finishes.join(", ") : "Not verified") + (initialFinishInfo.source==="reviewed"?" (reviewed)":initialFinishInfo.warning?" (catalog data requires review)":"");
+      finishLabel.hidden=finishKeys.length<2;
+      if(!finishLabel.hidden){
+        finishLabel.textContent = "Available finishes: " + finishes.join(", ") + (initialFinishInfo.source==="reviewed"?" (reviewed)":initialFinishInfo.warning?" (catalog data requires review)":"");
+      }
       text.append(heading, set, number, finishLabel);
       addMarketReference(text, details);
       appendTcgplayerSearchLink(text,{name:details.name||card.name,set:details.set||card.set,localId:details.localId||card.localId});
@@ -1230,7 +1236,8 @@
       // Live PokéWallet enrichment is optional; TCGdex remains a working fallback.
       const walletNote = document.createElement("p");
       walletNote.className = "hint";
-      walletNote.textContent = "Loading additional finish information…";
+      walletNote.hidden=finishKeys.length<2;
+      walletNote.textContent = walletNote.hidden?"":"Loading additional finish information…";
       text.append(walletNote);
       if (window.CardVectorPokeWallet && supabaseClient) {
         const selectedId = card.id;
@@ -1242,9 +1249,10 @@
         }, supabaseClient).then(result => {
           if (selectedCard?.card_id !== selectedId || !walletNote.isConnected) return;
           if (result.status !== "matched") {
+            if(result.status==="ambiguous")walletNote.hidden=false;
             walletNote.textContent = result.status === "ambiguous"
               ? "Multiple printings share this number; select the exact artwork and finish."
-              : "Available finishes are based on catalog data.";
+              : walletNote.hidden?"":"Available finishes are based on catalog data.";
             return;
           }
           // Market categories can be incomplete. Display evidence but only replace the
@@ -1258,21 +1266,24 @@
           }
           selectedCard.allowedFinishes = verified;
           populateFinishOptions(verified);
-          finishLabel.textContent="Available finishes: "+verified.map(k=>finishNames[k]).join(", ")+" (PokéWallet pricing evidence)";
+          finishLabel.hidden=verified.length<2;
+          finishLabel.textContent=finishLabel.hidden?"":"Available finishes: "+verified.map(k=>finishNames[k]).join(", ")+" (PokéWallet pricing evidence)";
           if (verified.includes(previous)) $("preferred-finish").value = previous;
-          walletNote.textContent = "PokéWallet: " + verified.map(k => finishNames[k]).join(", ") +
-            ". Verified against the product listing.";
+          walletNote.hidden=verified.length<2 && !result.prices.length;
+          walletNote.textContent = verified.length>1 ? "PokéWallet: " + verified.map(k => finishNames[k]).join(", ") +
+            ". Verified against the product listing." : "";
           if (result.prices.length) {
             const prices = document.createElement("small");
             prices.textContent = "Market references: " + result.prices.map(p =>
               p.label + (p.market == null ? "" : " $" + p.market.toFixed(2))).join(" · ");
-            walletNote.append(document.createElement("br"), prices);
+            if(walletNote.textContent)walletNote.append(document.createElement("br"));
+            walletNote.append(prices);
           }
         }).catch(err => {
-          if (selectedCard?.card_id === selectedId && walletNote.isConnected)
+          if (selectedCard?.card_id === selectedId && walletNote.isConnected && !walletNote.hidden)
             walletNote.textContent = "Additional finish details are unavailable.";
         });
-      } else walletNote.textContent = "Available finishes are based on catalog data.";
+      } else if(!walletNote.hidden)walletNote.textContent = "Available finishes are based on catalog data.";
     } catch (error) {
       if (error.name !== "AbortError") body.textContent = "Could not load card details. Select the card again to retry.";
     }

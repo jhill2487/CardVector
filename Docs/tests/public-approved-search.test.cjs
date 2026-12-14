@@ -34,7 +34,7 @@ test("unverified artwork is excluded from the public card source",()=>{
  assert.doesNotMatch(source,/from\("cv_admin_pokewallet_catalog"\)/);
  assert.doesNotMatch(source,/POKEWALLET_API_KEY/);
  assert.doesNotMatch(page,/id="wanted-build"|Search build:/);
- assert.match(page,/search-savefix-20261110\.js\?v=20261213-verified-printings/);
+ assert.match(page,/search-savefix-20261110\.js\?v=20261213-finish-copy/);
 });
 
 test("compact search presents pricing without presenting import diagnostics",()=>{
@@ -303,4 +303,52 @@ test("a verified Japanese printing uses its exact stable wanted ID and never ren
  assert.ok(results.every(c=>c._cvSource==="cardcorpus"&&!c.image&&!c._cvArtworkApproved));
  assert.deepEqual(Array.from(ctx.finishes(results[0])),["holo"]);
  assert.deepEqual(Array.from(ctx.finishes(results[1])),["normal"]);
+});
+
+test("finish copy omits unverified single finishes, but keeps distinct verified finishes",()=>{
+ const resolver=fs.readFileSync(path.join(__dirname,"../card-finishes.js"),"utf8");
+ const start=source.indexOf("  const finishNames =");
+ const finishEnd=source.indexOf("  const pendingVariants",start);
+ const labelStart=source.indexOf("  function variantLabel(");
+ const labelEnd=source.indexOf("  function enqueueVariant(",labelStart);
+ assert.ok(start>=0&&finishEnd>start&&labelStart>=0&&labelEnd>labelStart);
+ const nodes=new Map();
+ const make=()=>({textContent:"",hidden:false,disabled:false,items:[],
+   replaceChildren(){this.items=[];this.value="";},
+   append(...items){this.items.push(...items);},
+   add(option){if(!this.items.length)this.value=option.value;this.items.push(option);},
+   querySelectorAll(){return [];}});
+ const $=id=>{if(!nodes.has(id))nodes.set(id,make());return nodes.get(id);};
+ const ctx={window:{},$,document:{createElement:make,createTextNode:t=>t},Option:class{
+   constructor(text,value){this.text=text;this.value=value;}
+ }};
+ vm.runInNewContext(resolver+source.slice(start,finishEnd)+source.slice(labelStart,labelEnd)+
+   "\nthis.label=variantLabel;this.populate=populateFinishOptions;",ctx);
+ const mcd={id:"mcd24-1",variants:{normal:true},variants_detailed:[{type:"normal",stamp:"McDonald’s"}]};
+ const none={id:"missing-photo",image:null,variants:{}};
+ const holo={id:"base1-4",variants:{holo:true}};
+ const reverse={id:"sv8-19",variants:{reverse:true},image:null};
+ const pair={id:"sv6-17",variants:{normal:true,reverse:true}};
+ assert.equal(ctx.label(mcd),"");
+ assert.equal(ctx.window.CardVectorCardFinishes.resolve(mcd).verified,false);
+ assert.match(ctx.window.CardVectorCardFinishes.resolve(mcd).warning,/require verification/);
+ assert.equal(ctx.label(none),"");
+ assert.equal(ctx.label(holo),"Holo");
+ assert.equal(ctx.label(reverse),"Reverse holo");
+ assert.equal(ctx.label(pair),"Non-holo · Reverse holo");
+ assert.equal(ctx.label({id:"sm9-39"}),"Holo · Reverse holo · Reviewed");
+ ctx.populate(["normal"]);
+ assert.equal($("preferred-finish").value,"normal");
+ assert.equal($("finish-status").hidden,true);
+ assert.equal($("finish-status").textContent,"");
+ assert.equal($("accepted-finish-fieldset").hidden,true);
+ ctx.populate(["holo","reverse"]);
+ assert.equal($("preferred-finish").value,"");
+ assert.equal($("preferred-finish").items.length,3);
+ assert.equal($("finish-status").hidden,false);
+ assert.equal($("accepted-finish-fieldset").hidden,false);
+ ctx.populate([]);
+ assert.equal($("preferred-finish").disabled,true);
+ assert.equal($("accepted-finish-fieldset").hidden,true);
+ assert.match($("finish-status").textContent,/cannot be saved/);
 });
