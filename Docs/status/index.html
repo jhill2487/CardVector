@@ -25,7 +25,7 @@ button:disabled{opacity:.6;cursor:wait}button:focus-visible,a:focus-visible{outl
 .good{background:#174f3c;color:#d2ffe3}.bad{background:#5b2730;color:#ffdadf}.working{background:#574323;color:#ffe4b0}
 .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:18px 0}
 .metric{border-radius:10px;background:#1c3044;padding:15px;min-width:0}.metric b{font-size:1.6rem;display:block;margin-top:4px}.metric small{font-size:.77rem}
-.progress{background:#354656;border-radius:100px;height:11px;overflow:hidden;margin:9px 0}.bar{height:100%;width:0;background:#ff912c;transition:width .3s}
+.pipeline-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:16px}.pipeline-detail{border:1px solid #33485c;border-radius:10px;padding:15px;min-width:0;background:#102133}.pipeline-detail .list li{align-items:flex-start}.pipeline-detail .list strong{font-size:.95rem}.pipeline-detail .list small{display:block;color:#b5c3ce;margin-top:3px}@media(max-width:750px){.pipeline-columns{grid-template-columns:1fr}}.progress{background:#354656;border-radius:100px;height:11px;overflow:hidden;margin:9px 0}.bar{height:100%;width:0;background:#ff912c;transition:width .3s}
 dl{display:grid;grid-template-columns:130px minmax(0,1fr);gap:8px 14px;margin:14px 0}
 dt{color:#acbdca}dd{margin:0;overflow-wrap:anywhere}
 .list{margin:0;padding:0;list-style:none}.list li{display:flex;justify-content:space-between;gap:14px;padding:11px 0;border-top:1px solid #324457}
@@ -47,6 +47,33 @@ dt{color:#acbdca}dd{margin:0;overflow-wrap:anywhere}
 <p class="muted">Deployment health, importer coverage and development activity in one place. Live data is labeled separately from planned or unreported work.</p>
 <div class="toolbar"><span id="admin-account" class="muted"></span><div><button id="refresh" type="button">Refresh all status</button> <small id="checked" aria-live="polite">Not checked yet</small></div></div>
 <div class="grid">
+<section class="panel wide" aria-labelledby="pipeline-heading">
+<div class="head"><h2 id="pipeline-heading">Card catalog &amp; image pipeline</h2><span id="pipeline-badge" class="status working">Loading live data</span></div>
+<p id="pipeline-summary" class="muted" role="status" aria-live="polite">Checking the current catalog and image approvals…</p>
+<div class="stats">
+<div class="metric"><small>Raw catalog cards</small><b id="pipeline-cards">—</b></div>
+<div class="metric"><small>Approved image matches</small><b id="pipeline-approved">—</b></div>
+<div class="metric"><small>R2 images ready for review</small><b id="pipeline-review">—</b></div>
+<div class="metric"><small>Without approved image</small><b id="pipeline-unmatched">—</b></div>
+</div>
+<div class="head"><strong>Approved image coverage</strong><strong id="pipeline-percent">—</strong></div>
+<div class="progress" id="pipeline-progress" role="progressbar" aria-label="Cards with approved artwork" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="pipeline-bar" class="bar"></div></div>
+<div class="stats">
+<div class="metric"><small>English sets indexed</small><b id="pipeline-en">—</b></div>
+<div class="metric"><small>Japanese sets indexed</small><b id="pipeline-jp">—</b></div>
+<div class="metric"><small>Explicitly missing images</small><b id="pipeline-missing">—</b></div>
+<div class="metric"><small>Deferred / rejected reviews</small><b id="pipeline-exceptions">—</b></div>
+</div>
+<div class="pipeline-columns">
+<div class="pipeline-detail"><h3>Ready for image review</h3><ul id="pipeline-queue" class="list" aria-live="polite"><li>Loading review queue…</li></ul><p class="note"><a href="/image-review/">Open Image Review</a> · Only staged R2 images are counted here; unimported images are separate.</p></div>
+<div class="pipeline-detail"><h3>Importer activity &amp; quota</h3><p id="pipeline-quota" class="muted">Checking latest recorded PokéWallet requests…</p>
+<p id="pipeline-importer" class="muted">Checking latest image importer run…</p>
+<p id="pipeline-metadata" class="note">Checking metadata checkpoint…</p>
+<p class="note"><a id="pipeline-importer-link" href="https://github.com/jhill2487/CardVector/actions/workflows/hourly-pokewallet-images.yml" target="_blank" rel="noopener noreferrer">View image-import runs</a></p></div>
+</div>
+<p id="pipeline-next" class="note" role="status">Next step will be based on the live review queue.</p>
+<p class="note">Live totals are from secured Supabase records. Importer run status comes from GitHub Actions; the API quota displays its last recorded UTC day, not an assumed remaining balance today. Image review approval does not imply public search publication.</p>
+</section>
 <section class="panel wide" aria-labelledby="analytics-heading">
 <div class="head"><h2 id="analytics-heading">Website traffic</h2><span id="analytics-badge" class="status">Checking</span></div>
 <p id="analytics-summary" class="muted" role="status" aria-live="polite">Loading Google Analytics…</p>
@@ -79,15 +106,15 @@ dt{color:#acbdca}dd{margin:0;overflow-wrap:anywhere}
 <dl><dt>Workflow</dt><dd id="pages-workflow">—</dd><dt>Run</dt><dd id="pages-run">—</dd><dt>Last update</dt><dd id="pages-updated">—</dd><dt>Live commit</dt><dd id="pages-sha">—</dd></dl>
 <a id="pages-link" href="https://github.com/jhill2487/CardVector-site/actions" target="_blank" rel="noopener noreferrer">View publishing actions</a></section>
 <section class="panel wide">
-<div class="head"><h2>PokéWallet → Kaggle image reconciliation</h2><span id="import-badge" class="status working">Not running / no report</span></div>
+<div class="head"><h2>Metadata importer checkpoint (historical)</h2><span id="import-badge" class="status working">Not running / no report</span></div>
 <p id="import-summary" class="muted">Checking secure importer progress…</p>
-<div class="stats"><div class="metric"><small>Sets completed</small><b id="import-sets">—</b></div><div class="metric"><small>Card records imported</small><b id="import-cards">—</b></div><div class="metric"><small>Exact image matches</small><b id="import-matched">—</b></div><div class="metric"><small>Needs review / missing</small><b id="import-review">—</b></div></div>
+<div class="stats"><div class="metric"><small>Sets completed</small><b id="import-sets">—</b></div><div class="metric"><small>Importer-reported cards (may include repeated imports)</small><b id="import-cards">—</b></div><div class="metric"><small>Exact image matches</small><b id="import-matched">—</b></div><div class="metric"><small>Needs review / missing</small><b id="import-review">—</b></div></div>
 <div class="head"><span class="muted">Import completion</span><strong id="import-percent">Not available</strong></div><div class="progress" role="progressbar" aria-label="PokéWallet sets imported" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="import-progress"><div id="import-bar" class="bar"></div></div>
-<p class="note">Import progress is read from the private importer checkpoint. Image totals are counted live from the private card catalog on every dashboard refresh, including image reviews made between importer runs.</p>
+<p class="note">This checkpoint is a historical job report, not a current indicator that the importer is active. See the live pipeline above for authoritative catalog counts and the latest GitHub Actions run for importer status.</p>
 <p><a href="https://github.com/jhill2487/CardVector/blob/main/Docs/Architecture/Pokewallet_Kaggle_Reconciliation.md" target="_blank" rel="noopener noreferrer">Importer documentation</a> · <a href="https://github.com/jhill2487/CardVector/pull/113" target="_blank" rel="noopener noreferrer">Importer implementation</a></p>
 </section>
 <section class="panel wide">
-<div class="head"><h2>Image coverage by set</h2><span id="set-coverage-badge" class="status">Checking</span></div>
+<div class="head"><h2>Legacy R2 folder coverage by set</h2><span id="set-coverage-badge" class="status">Checking</span></div>
 <p id="set-coverage-summary" class="muted">Loading verified set-level image coverage…</p>
 <ul id="set-coverage-list" class="list" aria-live="polite"><li>Checking set coverage…</li></ul>
 <p class="note"><strong>Confirmed absent</strong> means Kaggle is known to lack this set. <strong>Unmatched — verify</strong> means no exact image matches so far; the folder name or filename parsing may differ. Counts cover imported records only, not necessarily the complete set. Alternative artwork must be verified before publishing.</p>
