@@ -197,6 +197,82 @@ async function getDevelopment(){
   renderList("open-issues",issues.slice(0,5),x=>"Updated "+safeDate(x.updated_at),"No open issues found");
  }else{$("issues-summary").textContent="Unable to retrieve issue status";renderList("open-issues",[],()=>{},"Check GitHub issues directly");}
 }
+async function getPipeline(){
+ const badge=$("pipeline-badge"),summary=$("pipeline-summary");
+ try{
+  const {data,error}=await client.rpc("cv_admin_dashboard_pipeline_snapshot");
+  if(error)throw error;
+  const c=data?.catalog, reviews=data?.reviews, langs=data?.languages;
+  if(!c||!reviews||!langs||!Number.isFinite(Number(c.total))||!Number.isFinite(Number(c.approved)))throw Error("Incomplete pipeline snapshot");
+  const total=Number(c.total),approved=Number(c.approved),ready=Number(reviews.ready)||0;
+  const missing=Number(c.missing)||0,remaining=total-approved;
+  const percent=total?100*approved/total:0;
+  const number=value=>Number(value||0).toLocaleString();
+  $("pipeline-cards").textContent=number(total);
+  $("pipeline-approved").textContent=number(approved);
+  $("pipeline-review").textContent=number(ready);
+  $("pipeline-unmatched").textContent=number(remaining);
+  $("pipeline-en").textContent=number(langs.english_sets);
+  $("pipeline-jp").textContent=number(langs.japanese_sets);
+  $("pipeline-missing").textContent=number(missing);
+  $("pipeline-exceptions").textContent=number((Number(reviews.deferred)||0)+(Number(reviews.rejected)||0));
+  $("pipeline-percent").textContent=percent.toFixed(1)+"%";
+  $("pipeline-bar").style.width=percent.toFixed(2)+"%";
+  $("pipeline-progress").setAttribute("aria-valuenow",String(Math.round(percent)));
+  badge.textContent="Live catalog";badge.className="status good";
+  summary.textContent="Secured Supabase snapshot checked "+safeDate(data.checked_at)+
+    " · "+number(langs.total_sets)+" indexed set records across English and Japanese catalogs.";
+  const queue=$("pipeline-queue");queue.replaceChildren();
+  for(const item of data.review_queue||[]){
+   const li=document.createElement("li"),info=document.createElement("div");
+   info.className="detail";
+   const name=document.createElement("strong");name.textContent=item.set_name;
+   const count=document.createElement("small");
+   count.textContent=number(item.pending_count)+" staged images awaiting approval";
+   info.append(name,count);li.append(info);queue.append(li);
+  }
+  if(!queue.children.length){const li=document.createElement("li");li.textContent="No staged images currently awaiting review.";queue.append(li);}
+  const latest=data.latest_quota_record;
+  if(latest){
+   const today=new Date().toISOString().slice(0,10);
+   const when=String(latest.usage_day);
+   $("pipeline-quota").textContent="Last recorded UTC day: "+when+" · "+number(latest.image_requests)+
+    " image requests / "+number(latest.image_cap)+" daily allocation · "+number(latest.metadata_requests)+
+    " metadata requests."+(when!==today?" No quota entry recorded for today.":"");
+  }else{
+   $("pipeline-quota").textContent="No quota usage records available; do not assume unused capacity.";
+  }
+  const checkpoint=data.metadata_checkpoint;
+  if(checkpoint){
+   const age=Date.now()-new Date(checkpoint.updated_at).getTime();
+   $("pipeline-metadata").textContent="Metadata checkpoint: "+number(checkpoint.sets_complete)+" / "+
+     number(checkpoint.sets_total)+" sets · last written "+safeDate(checkpoint.updated_at)+
+     (age>48*3600*1000?" (historical; not a live running status).":".");
+  }else $("pipeline-metadata").textContent="No metadata checkpoint recorded.";
+  $("pipeline-next").textContent=ready?
+   "Next review priority: "+data.review_queue[0].set_name+" ("+number(data.review_queue[0].pending_count)+
+   " staged images). Continue reviewing while the image importer sources missing artwork.":
+   "Next priority: acquire or stage artwork for the "+number(remaining)+" cards without approved images.";
+ }catch(error){
+  badge.textContent="Unavailable";badge.className="status working";
+  summary.textContent="Live pipeline status could not be loaded. Verify administrator access and refresh.";
+  $("pipeline-next").textContent="Review the import workflows and Image Review directly; live totals are unavailable.";
+ }
+}
+async function getImageImporterActivity(){
+ const target=$("pipeline-importer"),link=$("pipeline-importer-link");
+ try{
+  const result=await gh("jhill2487/CardVector/actions/workflows/hourly-pokewallet-images.yml/runs?per_page=1");
+  const run=result.workflow_runs?.[0];
+  if(!run){target.textContent="No image-importer GitHub Actions runs recorded.";return;}
+  const stage=run.status==="completed"?(run.conclusion||"completed"):run.status;
+  target.textContent="Latest image-import workflow: "+stage+" · "+safeDate(run.updated_at)+
+   " · "+(run.event==="schedule"?"scheduled":run.event||"triggered")+" run #"+run.run_number+".";
+  link.href=run.html_url;
+ }catch(error){
+  target.textContent="Importer run activity unavailable from GitHub; open the workflow history to check.";
+ }
+}
 async function getImportProgress(){
  try{
   const {data,error}=await client.from("cv_admin_job_progress")
@@ -216,8 +292,9 @@ async function getImportProgress(){
   $("import-percent").textContent=total?percent+"%":"Awaiting set directory";
   $("import-bar").style.width=percent+"%";
   $("import-progress").setAttribute("aria-valuenow",String(percent));
-  $("import-badge").textContent=data.status.replace(/_/g," ");
-  $("import-summary").textContent="Import checkpoint: "+safeDate(data.updated_at)+". Image totals below are retrieved independently from the live catalog.";
+  $("import-badge").textContent="Historical checkpoint";
+  $("import-badge").className="status working";
+  $("import-summary").textContent="Last stored metadata checkpoint: "+safeDate(data.updated_at)+". Its recorded job state is "+data.status.replace(/_/g," ")+", which does not establish current activity. Image counts below come from the live catalog.";
  }catch(error){
   $("import-badge").textContent="Progress unavailable";
   $("import-summary").textContent="Could not read secure progress data. Check administrator session or Supabase connection.";
@@ -252,10 +329,10 @@ async function getSetCoverage(){
   const flagged=rows.filter(r=>r.coverage_status==="confirmed_absent");
   badge.textContent=flagged.length?flagged.length+" confirmed set gap"+(flagged.length===1?"":"s"):"Coverage available";
   badge.className="status "+(flagged.length?"working":"good");
-  summary.textContent=rows.length+" imported sets displayed (up to 1,000, ordered by unmatched count). Reviewed set-level gaps are separated from unmatched cards needing verification.";
+  summary.textContent=rows.length+" legacy R2 folder-coverage records; showing up to 12 with the largest unmatched/gap counts. These are not the full 661-set language directory.";
   if(!rows.length){const li=document.createElement("li");li.textContent="No sets imported yet.";list.append(li);return;}
   const ordered=[...rows].sort((a,b)=>Number(b.coverage_status==="confirmed_absent")-Number(a.coverage_status==="confirmed_absent")||b.unmatched_cards-a.unmatched_cards);
-  for(const item of ordered){
+  for(const item of ordered.slice(0,12)){
    const li=document.createElement("li"),info=document.createElement("div");info.className="detail";
    const title=document.createElement("strong");title.textContent=item.set_name;
    const details=document.createElement("small");
@@ -321,7 +398,7 @@ async function getAnalytics(){
 async function check(){
  if(!ready||active)return;
  active=true;$("refresh").disabled=true;$("refresh").textContent="Refreshing…";
- try{await Promise.allSettled([getDeploy(),getDevelopment(),getImportProgress(),getLiveImageCounts(),getSetCoverage(),getAnalytics(),getRegisteredAccounts()]);}
+ try{await Promise.allSettled([getPipeline(),getImageImporterActivity(),getDeploy(),getDevelopment(),getImportProgress(),getLiveImageCounts(),getSetCoverage(),getAnalytics(),getRegisteredAccounts()]);}
  finally{active=false;$("refresh").disabled=false;$("refresh").textContent="Refresh all status";$("checked").textContent="Checked "+new Date().toLocaleTimeString();}
 }
 async function verifyAdministrator(){
