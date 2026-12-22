@@ -1,0 +1,31 @@
+name: Verify CardVector developer dashboard
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Docs/status/index.html'
+      - 'Docs/tests/developer-dashboard.test.cjs'
+      - 'supabase/migrations/20261222161500_admin_dashboard_pipeline_snapshot.sql'
+      - '.github/workflows/verify-developer-dashboard.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify current dashboard functionality
+        run: node --test Docs/tests/developer-dashboard.test.cjs
+      - name: Check admin RPC migration security declarations
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          sql=Path('supabase/migrations/20261222161500_admin_dashboard_pipeline_snapshot.sql').read_text()
+          assert "SECURITY DEFINER" in sql
+          assert "u.id = auth.uid()" in sql
+          assert "email_confirmed_at is not null" in sql
+          assert "to authenticated" in sql
+          assert "from public, anon" in sql
+          print("Admin-only RPC migration checks passed")
+          PY
